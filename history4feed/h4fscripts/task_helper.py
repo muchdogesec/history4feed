@@ -1,24 +1,34 @@
 import time
+from functools import partial
 from celery import shared_task, Task as CeleryTask
 import celery
 from celery.result import ResultSet, AsyncResult
-from celery.exceptions import SoftTimeLimitExceeded, TimeLimitExceeded
+from celery.exceptions import Ignore, SoftTimeLimitExceeded, TimeLimitExceeded
 import redis
 
 from history4feed.h4fscripts.sitemap_helpers import fetch_posts_links_with_serper
 
 from ..app import models
 from . import h4f, wayback_helpers, logger, exceptions
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from history4feed.app.settings import history4feed_server_settings as settings
 
 from urllib.parse import urlparse
-from contextlib import contextmanager
-from django.core.cache import cache
+from contextlib import contextmanager, nullcontext
+from django.core.cache import cache, caches
+from django.core.cache.backends.redis import RedisCache
 from rest_framework.exceptions import APIException, Throttled
 from django.db import transaction
+from django.db.models import Q
 
 LOCK_EXPIRE = 60 * 60
+PUBLISH_RETRY_DELAY = timedelta(minutes=5)
+PUBLISH_BATCH_SIZE = 32
+DISCOVERY_SOFT_LIMIT = 840
+DISCOVERY_HARD_LIMIT = 900
+DISCOVERY_RECOVERY_DELAY = timedelta(seconds=DISCOVERY_HARD_LIMIT + 60)
+FULLTEXT_RECOVERY_BATCH_SIZE = 16
+MAX_FULLTEXT_RECOVERY_ATTEMPTS = 2
 
 
 def get_lock_id(feed: models.Feed):
@@ -36,6 +46,17 @@ def queue_lock(feed: models.Feed, job=None):
     return status
 
 
+def backfill_queue(extra_data):
+    queue = settings.BACKFILL_QUEUE
+    if queue and (
+        extra_data.get("force_full_fetch")
+        or extra_data.get("use_feed_url_only") is False
+        or extra_data.get("historical_backfill")
+    ):
+        extra_data["worker_queue"] = queue
+    return extra_data.get("worker_queue")
+
+
 @transaction.atomic()
 def new_job(
     feed: models.Feed, include_remote_blogs, use_feed_url_only, force_full_fetch=True
@@ -47,87 +68,230 @@ def new_job(
     if force_full_fetch:
         earliest_item_requested = settings.EARLIEST_SEARCH_DATE
 
+    extra_data = {
+        "force_full_fetch": force_full_fetch,
+        "use_feed_url_only": use_feed_url_only,
+        "use_scrapfly_asp": feed.use_scrapfly_asp,
+    }
+    backfill_queue(extra_data)
     job_obj = models.Job.objects.create(
         feed=feed,
         earliest_item_requested=earliest_item_requested,
         latest_item_requested=datetime.now(UTC),
         include_remote_blogs=include_remote_blogs,
-        extra_data=dict(
-            force_full_fetch=force_full_fetch,
-            use_feed_url_only=use_feed_url_only,
-            use_scrapfly_asp=feed.use_scrapfly_asp,
-        ),
+        extra_data=extra_data,
+        dispatch_after=datetime.now(UTC) + PUBLISH_RETRY_DELAY,
     )
     if not queue_lock(feed, job_obj):
         raise Throttled(
             detail={
                 "message": "A job is already running for this feed",
-                **cache.get(get_lock_id(feed)),
+                **(cache.get(get_lock_id(feed)) or {}),
             }
         )
 
-    task = start_job.s(job_obj.pk) | retrieve_posts_from_links.s(job_obj.pk)
-    task.stamp(job_id=str(job_obj.id))
-    task.apply_async(countdown=5, link_error=error_handler.s(job_obj.pk))
+    transaction.on_commit(partial(publish_retrieval, job_obj))
     return job_obj
 
 
 def new_patch_posts_job(
-    feed: models.Feed, posts: list[models.Post], include_remote_blogs=True
+    feed: models.Feed, posts: list[models.Post], include_remote_blogs=True,
+    *, historical_backfill=False
 ):
+    extra_data = {
+        "use_scrapfly_asp": feed.use_scrapfly_asp,
+        "patch_post_ids": [str(post.id) for post in posts],
+    }
+    if historical_backfill:
+        extra_data["historical_backfill"] = True
+    backfill_queue(extra_data)
     job_obj = models.Job.objects.create(
         feed=feed,
         state=models.JobState.PENDING,
         include_remote_blogs=include_remote_blogs,
-        extra_data=dict(use_scrapfly_asp=feed.use_scrapfly_asp),
+        extra_data=extra_data,
+        dispatch_after=datetime.now(UTC) + PUBLISH_RETRY_DELAY,
     )
-    task = create_celery_tasks_for_post_patch.si(job_obj.id, [p.id for p in posts])
-    task.stamp(job_id=str(job_obj.id))
-    task.apply_async(link_error=error_handler.s(job_obj.pk))
+    transaction.on_commit(partial(publish_retrieval, job_obj))
     return job_obj
 
 
+def publish_retrieval(job):
+    queue = job.extra_data.get("worker_queue")
+    if "patch_post_ids" in job.extra_data:
+        task = create_celery_tasks_for_post_patch.si(
+            job.id, job.extra_data["patch_post_ids"]
+        ).set(queue=queue)
+    else:
+        task = (
+            start_job.s(job.id).set(queue=queue)
+            | retrieve_posts_from_links.s(job.id).set(queue=queue)
+        )
+    task.stamp(job_id=str(job.id))
+    task.apply_async(link_error=error_handler.s(job.id).set(queue=queue))
+
+
 @shared_task
+def recover_pending_retrieval_jobs():
+    now = datetime.now(UTC)
+    with transaction.atomic():
+        jobs = (
+            models.Job.objects.filter(state=models.JobState.PENDING, dispatch_after__lte=now)
+            .select_for_update(skip_locked=True)
+            .order_by("dispatch_after", "pk")[:PUBLISH_BATCH_SIZE]
+        )
+        for job in jobs:
+            job.dispatch_after = now + PUBLISH_RETRY_DELAY
+            job.save(update_fields=["dispatch_after"])
+            transaction.on_commit(partial(publish_retrieval, job), robust=True)
+
+
+def fulltext_recovery_delay():
+    return max(
+        PUBLISH_RETRY_DELAY,
+        timedelta(seconds=settings.FULLTEXT_FETCH_TIMEOUT_SECONDS + 80),
+    )
+
+
+@shared_task
+def recover_running_retrieval_jobs():
+    now = datetime.now(UTC)
+    with transaction.atomic():
+        jobs = (
+            models.Job.objects.filter(state=models.JobState.RUNNING, dispatch_after__lte=now)
+            .select_for_update(skip_locked=True)
+            .order_by("dispatch_after", "pk")[:PUBLISH_BATCH_SIZE]
+        )
+        for job in jobs:
+            if not job.extra_data.get("fulltext_ready"):
+                job.info = "retrieval worker lost before article discovery completed"
+                job.save(update_fields=["info"])
+                job.update_state(models.JobState.FAILED)
+                transaction.on_commit(partial(remove_lock, job))
+                continue
+
+            unfinished = job.fulltext_jobs.filter(status=models.FullTextState.RETRIEVING)
+            attempts = job.extra_data.get("fulltext_recovery_attempts", 0)
+            has_unfinished = unfinished.exists()
+            if has_unfinished and attempts >= MAX_FULLTEXT_RECOVERY_ATTEMPTS:
+                unfinished.update(
+                    status=models.FullTextState.TIMED_OUT,
+                    error_str="article retrieval repeatedly lost worker progress",
+                    worker_task_id=None,
+                    worker_deadline=None,
+                )
+            elif has_unfinished:
+                job.extra_data["fulltext_recovery_attempts"] = attempts + 1
+
+            job.dispatch_after = now + fulltext_recovery_delay()
+            job.save(update_fields=["dispatch_after", "extra_data"])
+            transaction.on_commit(
+                partial(
+                    resume_fulltext_retrieval.apply_async,
+                    (str(job.id),),
+                    queue=job.extra_data.get("worker_queue"),
+                ),
+                robust=True,
+            )
+
+
+@shared_task(bind=True)
+def resume_fulltext_retrieval(self, job_id):
+    job = models.Job.objects.get(pk=job_id)
+    if job.state != models.JobState.RUNNING or not job.extra_data.get("fulltext_ready"):
+        return
+
+    queue = job.extra_data.get("worker_queue")
+    unfinished = job.fulltext_jobs.filter(status=models.FullTextState.RETRIEVING)
+    available = unfinished.filter(
+        Q(worker_deadline__isnull=True) | Q(worker_deadline__lte=datetime.now(UTC))
+    )
+    ids = list(available.order_by("pk").values_list("pk", flat=True)[:FULLTEXT_RECOVERY_BATCH_SIZE])
+    if not ids:
+        if not unfinished.exists():
+            return self.replace(collect_and_schedule_removal.si(job_id).set(queue=queue))
+        return
+
+    tasks = [retrieve_full_text.si(pk).set(queue=queue) for pk in ids]
+    tasks.append(resume_fulltext_retrieval.si(job_id).set(queue=queue))
+    workflow = celery.chain(tasks)
+    workflow.stamp(job_id=str(job_id))
+    return self.replace(workflow)
+
+
+@shared_task
+@transaction.atomic
 def create_celery_tasks_for_post_patch(job_id, post_ids):
-    job_obj = models.Job.objects.get(pk=job_id)
+    job_obj = models.Job.objects.select_for_update().get(pk=job_id)
+    if job_obj.state != models.JobState.PENDING:
+        return
+    queue = job_obj.extra_data.get("worker_queue")
     ft_jobs = []
     for post_id in post_ids:
         post = models.Post.objects.get(pk=post_id)
-        ft_job = models.FulltextJob.objects.create(
-            job_id=job_obj.id,
-            post_id=post.id,
-            link=post.link,
-        )
-        ft_jobs.append(retrieve_full_text.si(ft_job.pk))
+        ft_job = models.FulltextJob.objects.filter(
+            job_id=job_obj.id, post_id=post.id
+        ).order_by("pk").first()
+        if ft_job is None:
+            ft_job = models.FulltextJob.objects.create(
+                job_id=job_obj.id, post_id=post.id, link=post.link
+            )
+        ft_jobs.append(retrieve_full_text.si(ft_job.pk).set(queue=queue))
     chain = celery.chain(ft_jobs)
     chain.stamp(job_id=str(job_obj.id))
     task = (
-        start_post_job.si(job_obj.id)
+        start_post_job.si(job_obj.id).set(queue=queue)
         | chain
-        | collect_and_schedule_removal.si(job_obj.pk)
+        | collect_and_schedule_removal.si(job_obj.pk).set(queue=queue)
     )
     task.stamp(job_id=str(job_obj.id))
-    task.apply_async(link_error=error_handler.s(job_obj.pk), countdown=5)
+    transaction.on_commit(
+        partial(task.apply_async, link_error=error_handler.s(job_obj.pk).set(queue=queue))
+    )
+
+
+def claim_initial_retrieval(job_id, *, patch_job=False):
+    with transaction.atomic():
+        job = models.Job.objects.select_for_update().get(pk=job_id)
+        if job.is_cancelled() and patch_job:
+            job.info = "job cancelled while in queue"
+            job.save(update_fields=["info"])
+            return None
+        if job.state != models.JobState.PENDING:
+            raise Ignore()
+        if patch_job or job.dispatch_after is not None:
+            owner = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
+            if cache.get(get_lock_id(job.feed)) != owner and not queue_lock(job.feed, job):
+                if job.dispatch_after is not None:
+                    job.dispatch_after = datetime.now(UTC) + PUBLISH_RETRY_DELAY
+                    job.save(update_fields=["dispatch_after"])
+                # Retry outside the transaction so the new deadline survives.
+                return False
+        if job.dispatch_after is not None:
+            if patch_job:
+                job.extra_data["fulltext_ready"] = True
+                job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
+            else:
+                job.dispatch_after = datetime.now(UTC) + DISCOVERY_RECOVERY_DELAY
+            job.save(update_fields=["dispatch_after", "extra_data"])
+        job.update_state(models.JobState.RUNNING)
+        return job
 
 
 @shared_task(bind=True, default_retry_delay=10)
 def start_post_job(self: CeleryTask, job_id):
-    job = models.Job.objects.get(pk=job_id)
-    if job.is_cancelled():
-        job.info = "job cancelled while in queue"
-        job.save(update_fields=["info"])
-        return False
-    if not queue_lock(job.feed, job):
+    job = claim_initial_retrieval(job_id, patch_job=True)
+    if job is False:
         return self.retry(max_retries=360)
-    job.update_state(models.JobState.RUNNING)
-    return True
+    return job is not None
 
 
-@shared_task(soft_time_limit=600, time_limit=800)
-def start_job(job_id):
-    job = models.Job.objects.get(pk=job_id)
+@shared_task(bind=True, default_retry_delay=10, soft_time_limit=600, time_limit=800)
+def start_job(self, job_id):
+    job = claim_initial_retrieval(job_id)
+    if job is False:
+        return self.retry(max_retries=360)
     feed = job.feed
-    job.update_state(models.JobState.RUNNING)
     try:
         if (
             feed.feed_type == models.FeedType.SEARCH_INDEX
@@ -144,15 +308,19 @@ def start_job(job_id):
         return []
 
 
-@shared_task(bind=True)
+@shared_task(bind=True, soft_time_limit=DISCOVERY_SOFT_LIMIT, time_limit=DISCOVERY_HARD_LIMIT)
 def retrieve_posts_from_links(self, urls, job_id):
+    job = models.Job.objects.get(pk=job_id)
+    queue = job.extra_data.get("worker_queue")
+    callback = collect_and_schedule_removal.si(job_id).set(queue=queue)
     if not urls:
-        return self.replace(collect_and_schedule_removal.si(job_id))
-    full_text_chain = models.Job.objects.get(pk=job_id)
-    feed = full_text_chain.feed
+        return self.replace(callback)
+    if job.dispatch_after is not None:
+        job.dispatch_after = datetime.now(UTC) + DISCOVERY_RECOVERY_DELAY
+        job.save(update_fields=["dispatch_after"])
+    feed = job.feed
     chains = []
     parsed_feed = {}
-    job = models.Job.objects.get(id=job_id)
     job.extra_data["feed_urls"] = [
         dict(link=url, state="queued", posts_added=0) for url in urls
     ]
@@ -181,7 +349,7 @@ def retrieve_posts_from_links(self, urls, job_id):
             continue
         feed_url_data["posts_added"] = len(posts)
         job.save(update_fields=["extra_data"])
-        full_text_chain = create_fulltexts_task_chain(job_id, posts)
+        full_text_chain = create_fulltexts_task_chain(job_id, posts, queue=queue)
         full_text_chain.stamp(job_id=str(job_id))
         chains.append(full_text_chain)
 
@@ -192,14 +360,17 @@ def retrieve_posts_from_links(self, urls, job_id):
 
     feed.save()
     logger.info("====\n" * 5)
+    if job.dispatch_after is not None:
+        job.extra_data["fulltext_ready"] = True
+        job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
+        job.save(update_fields=["extra_data", "dispatch_after"])
 
-    callback = collect_and_schedule_removal.si(job_id)
     if chains:
         return self.replace(celery.chord(chains, callback))
     return self.replace(callback)
 
 
-def create_fulltexts_task_chain(job_id, posts):
+def create_fulltexts_task_chain(job_id, posts, queue=None):
     chain_tasks = []
     for post in posts:
         ftjob_entry = models.FulltextJob.objects.create(
@@ -207,7 +378,7 @@ def create_fulltexts_task_chain(job_id, posts):
             post_id=post.id,
             link=post.link,
         )
-        task = retrieve_full_text.si(ftjob_entry.pk)
+        task = retrieve_full_text.si(ftjob_entry.pk).set(queue=queue)
         task.stamp(job_id=str(job_id))
         chain_tasks.append(task)
 
@@ -233,19 +404,57 @@ class JobCancelled(Exception):
 
 
 @shared_task(bind=True)
+@transaction.atomic
 def collect_and_schedule_removal(sender, job_id):
-    logger.print(f"===> {sender=}, {job_id=} ")
-    job = models.Job.objects.get(pk=job_id)
+    job = models.Job.objects.select_for_update().get(pk=job_id)
+    if job.state == models.JobState.RUNNING and job.extra_data.get("fulltext_ready"):
+        if job.fulltext_jobs.filter(status=models.FullTextState.RETRIEVING).exists():
+            return
     remove_lock(job)
     if job.state == models.JobState.RUNNING:
         job.update_state(models.JobState.SUCCESS)
 
 
 def remove_lock(job):
-    if cache.delete(get_lock_id(job.feed)):
-        logger.debug("lock deleted")
-    else:
-        logger.debug("Failed to remove lock")
+    return change_retrieval_lock(job)
+
+
+def change_retrieval_lock(job, *, timeout=None):
+    key = get_lock_id(job.feed)
+    owner = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
+    backend = caches["default"]
+    change_lock = getattr(backend, "change_lock", None)
+    if change_lock is not None:
+        if timeout is None:
+            return change_lock(key, owner)
+        return change_lock(key, owner, timeout=timeout)
+    if isinstance(backend, RedisCache):
+        return change_redis_lock(backend, key, owner, timeout)
+    # Local cache backends lack conditional operations.
+    if backend.get(key) != owner:
+        return False
+    if timeout is None:
+        return backend.delete(key)
+    return backend.touch(key, timeout)
+
+
+def change_redis_lock(backend, key, owner, timeout):
+    key = backend.make_and_validate_key(key)
+    client = backend._cache.get_client(key, write=True)
+    with client.pipeline() as pipe:
+        try:
+            pipe.watch(key)
+            raw = pipe.get(key)
+            if raw is None or backend._cache._serializer.loads(raw) != owner:
+                return False
+            pipe.multi()
+            if timeout is None:
+                pipe.delete(key)
+            else:
+                pipe.expire(key, timeout)
+            return bool(pipe.execute()[0])
+        except redis.WatchError:
+            return False
 
 
 def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
@@ -331,11 +540,16 @@ def add_post_to_db(db_feed: models.Feed, job: models.Job, post_dict: h4f.PostDic
 
 
 @shared_task(
+    bind=True,
     soft_time_limit=settings.FULLTEXT_FETCH_TIMEOUT_SECONDS,
     time_limit=settings.FULLTEXT_FETCH_TIMEOUT_SECONDS + 20,
 )
-def retrieve_full_text(ftjob_pk):
+def retrieve_full_text(self, ftjob_pk):
     fulltext_job = models.FulltextJob.objects.get(pk=ftjob_pk)
+    tracked = fulltext_job.job.extra_data.get("fulltext_ready") is True
+    task_id = self.request.id
+    if tracked and not claim_fulltext(fulltext_job, task_id):
+        return
     use_scrapfly_asp = fulltext_job.job.extra_data["use_scrapfly_asp"]
     should_save_post = False
     try:
@@ -362,9 +576,54 @@ def retrieve_full_text(ftjob_pk):
         fulltext_job.error_str = str(e)
         fulltext_job.status = models.FullTextState.FAILED
 
+    if tracked:
+        with transaction.atomic():
+            job = models.Job.objects.select_for_update().get(pk=fulltext_job.job_id)
+            if job.state != models.JobState.RUNNING or not models.FulltextJob.objects.filter(
+                pk=ftjob_pk, worker_task_id=task_id, status=models.FullTextState.RETRIEVING
+            ).exists():
+                return
+            fulltext_job.worker_task_id = None
+            fulltext_job.worker_deadline = None
+            save_fulltext(fulltext_job, should_save_post, transactional=True)
+            job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
+            job.save(update_fields=["dispatch_after"])
+    else:
+        save_fulltext(fulltext_job, should_save_post)
+
+
+def claim_fulltext(fulltext_job, task_id):
+    now = datetime.now(UTC)
+    with transaction.atomic():
+        job = models.Job.objects.select_for_update().get(pk=fulltext_job.job_id)
+        if job.state != models.JobState.RUNNING:
+            return False
+        claimed = (
+            models.FulltextJob.objects.filter(
+                pk=fulltext_job.pk, status=models.FullTextState.RETRIEVING
+            )
+            .filter(Q(worker_deadline__isnull=True) | Q(worker_deadline__lte=now))
+            .update(
+                worker_task_id=task_id,
+                worker_deadline=now + timedelta(seconds=settings.FULLTEXT_FETCH_TIMEOUT_SECONDS + 60),
+            )
+        )
+        if claimed:
+            if not (change_retrieval_lock(job, timeout=LOCK_EXPIRE) or queue_lock(job.feed, job)):
+                job.info = "feed lock lost during article retrieval"
+                job.save(update_fields=["info"])
+                job.update_state(models.JobState.FAILED)
+                return False
+            job.dispatch_after = now + fulltext_recovery_delay()
+            job.save(update_fields=["dispatch_after"])
+        return bool(claimed)
+
+
+def save_fulltext(fulltext_job, should_save_post, *, transactional=False):
     try:
         if should_save_post:
-            fulltext_job.post.save()
+            with transaction.atomic() if transactional else nullcontext():
+                fulltext_job.post.save()
     except BaseException as e:
         fulltext_job.error_str = f"Error saving fulltext: {e}"
         fulltext_job.status = models.FullTextState.FAILED
@@ -378,6 +637,8 @@ from celery import signals
 
 @signals.worker_ready.connect
 def mark_old_jobs_as_failed(**kwargs):
+    if not settings.CANCEL_JOBS_ON_WORKER_READY:
+        return
     models.Job.objects.filter(
         state__in=[models.JobState.PENDING, models.JobState.RUNNING]
     ).update(

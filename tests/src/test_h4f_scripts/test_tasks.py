@@ -11,8 +11,16 @@ from history4feed.h4fscripts.task_helper import (
     JobCancelled,
     add_post_to_db,
     create_fulltexts_task_chain,
+    backfill_queue,
     new_job,
     new_patch_posts_job,
+    get_lock_id,
+    remove_lock,
+    recover_pending_retrieval_jobs,
+    recover_running_retrieval_jobs,
+    resume_fulltext_retrieval,
+    claim_fulltext,
+    mark_old_jobs_as_failed,
     retrieve_full_text,
     retrieve_posts_from_links,
     retrieve_posts_from_serper,
@@ -36,7 +44,7 @@ def celery_eager():
 
 
 @pytest.mark.django_db
-def test_new_job():
+def test_new_job(django_capture_on_commit_callbacks):
     feed = Feed.objects.create(url="https://example.com/rss.xml", title="Test Feed")
 
     with (
@@ -51,7 +59,9 @@ def test_new_job():
             "history4feed.h4fscripts.task_helper.queue_lock", return_value=True
         ) as mock_queue_lock,
     ):
-        new_job(feed, include_remote_blogs=False, use_feed_url_only=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            new_job(feed, include_remote_blogs=False, use_feed_url_only=True)
+            mock_start_job.assert_not_called()
         job: Job = mock_queue_lock.call_args[0][1]
         assert job.feed == feed
         mock_queue_lock.assert_called_once_with(feed, job)
@@ -141,7 +151,7 @@ def test_new_job_full_fetch_without_latest_item_pubdate():
 
 
 @pytest.mark.django_db
-def test_new_job_error_handler_called():
+def test_new_job_error_handler_called(django_capture_on_commit_callbacks):
     feed = Feed.objects.create(url="https://example.com/rss.xml", title="Test Feed")
 
     with (
@@ -154,7 +164,8 @@ def test_new_job_error_handler_called():
         ) as mock_queue_lock,
         pytest.raises(Exception, match="Start job failed"),
     ):
-        new_job(feed, include_remote_blogs=False, use_feed_url_only=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            new_job(feed, include_remote_blogs=False, use_feed_url_only=True)
         
     # After the exception, error_handler should have been called
     job: Job = mock_queue_lock.call_args[0][1]
@@ -184,7 +195,7 @@ def test_job_queue_fail():
 
 
 @pytest.mark.django_db
-def test_new_patch_posts_job(feed_posts):
+def test_new_patch_posts_job(feed_posts, django_capture_on_commit_callbacks):
     feed, posts = feed_posts
 
     with (
@@ -202,7 +213,9 @@ def test_new_patch_posts_job(feed_posts):
             "history4feed.h4fscripts.task_helper.queue_lock", return_value=True
         ) as mock_queue_lock,
     ):
-        job = new_patch_posts_job(feed, posts, include_remote_blogs=False)
+        with django_capture_on_commit_callbacks(execute=True):
+            job = new_patch_posts_job(feed, posts, include_remote_blogs=False)
+            mock_retrieve_full_text.assert_not_called()
         assert job.feed == feed
         mock_queue_lock.assert_called_once_with(feed, job)
         # assert job.state == models.JobState.RUNNING
@@ -378,7 +391,7 @@ def test_retrieve_posts_from_links(feed_type):
             )
             mock_ft_chain.call_count == 2
             mock_ft_chain.assert_called_with(
-                job_obj.id, mock_retrieve_serp.return_value
+                job_obj.id, mock_retrieve_serp.return_value, queue=None
             )
         else:
             mock_retrieve_rss.assert_has_calls(
@@ -393,7 +406,7 @@ def test_retrieve_posts_from_links(feed_type):
             )
             mock_ft_chain.call_count == 2
             mock_ft_chain.assert_called_with(
-                job_obj.id, mock_retrieve_rss.return_value[1]
+                job_obj.id, mock_retrieve_rss.return_value[1], queue=None
             )
         
         mock_chord.assert_called_once()
@@ -768,3 +781,208 @@ def test_add_post_to_db__truncates_title(jobs):
     assert post.title <= orig_title
     assert orig_title.startswith(post.title)
     assert len(post.title) <= 300
+
+
+
+def test_retrieval_cleanup_passes_exact_owner_to_shared_cache():
+    job = MagicMock()
+    with patch("history4feed.h4fscripts.task_helper.caches") as caches:
+        backend = caches.__getitem__.return_value
+        remove_lock(job)
+
+    backend.change_lock.assert_called_once_with(
+        get_lock_id(job.feed),
+        {"feed_id": str(job.feed_id), "job_id": str(job.id)},
+    )
+
+
+def test_retrieval_cleanup_preserves_extraction_lock_with_same_job_id(settings):
+    from django.core.cache import cache
+
+    settings.CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    }
+
+    job = MagicMock()
+    job.id = "job-id"
+    job.feed.id = job.feed_id = "feed-id"
+    key = get_lock_id(job.feed)
+    owner = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
+    cache.set(key, {**owner, "stage": "extraction"})
+    try:
+        assert not remove_lock(job)
+        assert cache.get(key) == {**owner, "stage": "extraction"}
+        cache.set(key, owner)
+        assert remove_lock(job)
+        assert cache.get(key) is None
+    finally:
+        cache.delete(key)
+
+
+
+@pytest.mark.parametrize("cancel_on_startup", [False, True])
+def test_worker_ready_respects_retrieval_recovery_policy(settings, cancel_on_startup):
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS,
+        "CANCEL_JOBS_ON_WORKER_READY": cancel_on_startup,
+    }
+    with patch("history4feed.h4fscripts.task_helper.models.Job.objects") as jobs:
+        mark_old_jobs_as_failed()
+    if cancel_on_startup:
+        jobs.filter.assert_called_once_with(
+            state__in=[models.JobState.PENDING, models.JobState.RUNNING]
+        )
+        jobs.filter.return_value.update.assert_called_once_with(
+            state=models.JobState.CANCELLED,
+            info="job cancelled automatically on server startup",
+        )
+    else:
+        jobs.filter.assert_not_called()
+
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"force_full_fetch": False, "use_feed_url_only": True}, None),
+        ({"force_full_fetch": True, "use_feed_url_only": True}, "backfill"),
+        ({"force_full_fetch": False, "use_feed_url_only": False}, "backfill"),
+        ({"historical_backfill": True}, "backfill"),
+        ({}, None),
+    ],
+)
+def test_only_historical_retrieval_uses_backfill_queue(settings, metadata, expected):
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill"
+    }
+    assert backfill_queue(metadata) == expected
+    assert metadata.get("worker_queue") == expected
+
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("is_patch", [False, True])
+def test_recover_pending_retrieval_republishes_after_commit(
+    feed_posts, is_patch, django_capture_on_commit_callbacks
+):
+    from datetime import timedelta
+
+    feed, posts = feed_posts
+    with patch("history4feed.h4fscripts.task_helper.queue_lock", return_value=True):
+        if is_patch:
+            job = new_patch_posts_job(feed, posts)
+        else:
+            job = new_job(feed, include_remote_blogs=False, use_feed_url_only=True)
+
+    assert job.dispatch_after > dt.now(UTC)
+    if is_patch:
+        assert job.extra_data["patch_post_ids"] == [str(post.id) for post in posts]
+
+    with patch("history4feed.h4fscripts.task_helper.publish_retrieval") as publish:
+        Job.objects.filter(pk=job.id).update(dispatch_after=dt.now(UTC) - timedelta(seconds=1))
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_pending_retrieval_jobs.run()
+            publish.assert_not_called()
+        publish.assert_called_once_with(job)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_pending_retrieval_jobs.run()
+        assert publish.call_count == 1
+
+
+@pytest.mark.django_db
+def test_retrieval_only_allows_one_initial_claim(feed_posts):
+    from celery.exceptions import Ignore
+
+    feed, _ = feed_posts
+    job = Job.objects.create(feed=feed, extra_data={"use_feed_url_only": True})
+
+    assert start_job.run(job.id) == [feed.url]
+    with pytest.raises(Ignore):
+        start_job.run(job.id)
+    job.refresh_from_db()
+    assert job.state == models.JobState.RUNNING
+
+
+@pytest.mark.django_db
+def test_repeat_patch_dispatch_reuses_fulltext_rows(
+    feed_posts, django_capture_on_commit_callbacks
+):
+    feed, posts = feed_posts
+    job = Job.objects.create(feed=feed)
+    ids = [str(post.id) for post in posts]
+    from history4feed.h4fscripts.task_helper import create_celery_tasks_for_post_patch
+
+    with patch("celery.canvas._chain.apply_async"):
+        with django_capture_on_commit_callbacks(execute=True):
+            create_celery_tasks_for_post_patch.run(job.id, ids)
+            create_celery_tasks_for_post_patch.run(job.id, ids)
+
+    assert FulltextJob.objects.filter(job=job).count() == len(posts)
+
+
+
+@pytest.mark.django_db
+def test_recovery_republishes_committed_fulltext_manifest(
+    feed_posts, django_capture_on_commit_callbacks
+):
+    from datetime import timedelta
+
+    feed, posts = feed_posts
+    job = Job.objects.create(
+        feed=feed,
+        state=models.JobState.RUNNING,
+        dispatch_after=dt.now(UTC) - timedelta(seconds=1),
+        extra_data={"fulltext_ready": True, "worker_queue": "backfill"},
+    )
+    finished = FulltextJob.objects.create(job=job, post=posts[0], status=FullTextState.RETRIEVED)
+    interrupted = FulltextJob.objects.create(
+        job=job, post=posts[1], worker_task_id="lost-worker",
+        worker_deadline=dt.now(UTC) - timedelta(seconds=1),
+    )
+
+    with patch.object(resume_fulltext_retrieval, "apply_async") as publish:
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_running_retrieval_jobs.run()
+            publish.assert_not_called()
+        publish.assert_called_once_with((str(job.id),), queue="backfill")
+
+    with patch.object(resume_fulltext_retrieval, "replace") as replace:
+        resume_fulltext_retrieval.run(job.id)
+    chain = replace.call_args.args[0]
+    assert [task.args for task in chain.tasks] == [(interrupted.pk,), (job.id,)]
+    finished.refresh_from_db()
+    assert finished.status == FullTextState.RETRIEVED
+
+
+@pytest.mark.django_db
+def test_expired_discovery_fails_without_reporting_partial_success(
+    feed_posts, django_capture_on_commit_callbacks
+):
+    from datetime import timedelta
+
+    feed, _ = feed_posts
+    job = Job.objects.create(
+        feed=feed, state=models.JobState.RUNNING,
+        dispatch_after=dt.now(UTC) - timedelta(seconds=1),
+    )
+    with patch("history4feed.h4fscripts.task_helper.remove_lock") as release:
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_running_retrieval_jobs.run()
+        release.assert_called_once_with(job)
+
+    job.refresh_from_db()
+    assert job.state == models.JobState.FAILED
+    assert "discovery" in job.info
+
+
+@pytest.mark.django_db
+def test_fulltext_claim_rejects_second_worker(feed_posts):
+    feed, posts = feed_posts
+    job = Job.objects.create(feed=feed, state=models.JobState.RUNNING)
+    fulltext = FulltextJob.objects.create(job=job, post=posts[0])
+    with patch("history4feed.h4fscripts.task_helper.change_retrieval_lock", return_value=True):
+        assert claim_fulltext(fulltext, "active")
+        assert not claim_fulltext(fulltext, "duplicate")
+    fulltext.refresh_from_db()
+    assert fulltext.worker_task_id == "active"
