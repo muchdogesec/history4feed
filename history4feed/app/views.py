@@ -490,6 +490,7 @@ class FeedView(viewsets.ModelViewSet):
             201: FeedCreatedJobSerializer,
             400: OpenApiResponse(CommonErrorSerializer, "Request not understood", examples=[HTTP400_EXAMPLE]),
             (404, "application/json"): OpenApiResponse(CommonErrorSerializer, "Feed not found", examples=[HTTP404_EXAMPLE]),
+            415: OpenApiResponse(CommonErrorSerializer, "Unsupported request media type"),
         },
     )
     @decorators.action(methods=["PATCH"], detail=True)
