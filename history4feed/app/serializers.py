@@ -203,7 +203,19 @@ class JobSerializer(serializers.ModelSerializer):
     class Meta:
         model = Job
         # fields = '__all__'
-        exclude = ['feed']
+        exclude = ['feed', 'dispatch_after']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        extra_data = data["extra_data"].copy()
+        extra_data.pop("worker_queue", None)
+        extra_data.pop("historical_backfill", None)
+        extra_data.pop("patch_post_ids", None)
+        extra_data.pop("fulltext_ready", None)
+        extra_data.pop("fulltext_recovery_attempts", None)
+        data["extra_data"] = extra_data
+        return data
+
 
 class PostJobSerializer(JobSerializer):
     count_of_items = None

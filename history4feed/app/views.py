@@ -490,6 +490,7 @@ class FeedView(viewsets.ModelViewSet):
             201: FeedCreatedJobSerializer,
             400: OpenApiResponse(CommonErrorSerializer, "Request not understood", examples=[HTTP400_EXAMPLE]),
             (404, "application/json"): OpenApiResponse(CommonErrorSerializer, "Feed not found", examples=[HTTP404_EXAMPLE]),
+            415: OpenApiResponse(CommonErrorSerializer, "Unsupported request media type"),
         },
     )
     @decorators.action(methods=["PATCH"], detail=True)
@@ -733,7 +734,7 @@ class feed_post_view(
     def new_reindex_feed_job(self, feed_id):
         feed_obj = get_object_or_404(Feed, id=feed_id)
         posts = sorted(self.reindex_queryset(), key=lambda post: (post.pubdate, post.id))
-        job_obj = task_helper.new_patch_posts_job(feed_obj, tuple(posts))
+        job_obj = task_helper.new_patch_posts_job(feed_obj, tuple(posts), historical_backfill=True)
         return job_obj
 
 

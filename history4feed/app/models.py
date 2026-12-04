@@ -124,6 +124,7 @@ class Job(models.Model):
     include_remote_blogs = models.BooleanField(default=False)
     completion_time = models.DateTimeField(default=None, null=True, db_index=True)
     extra_data = models.JSONField(default=dict, help_text="extra data for the job", blank=True)
+    dispatch_after = models.DateTimeField(null=True, editable=False, db_index=True)
 
     class  Meta:
         indexes = [
@@ -241,6 +242,8 @@ class FulltextJob(models.Model):
     post = models.ForeignKey(Post, on_delete=models.SET_NULL, null=True, related_name="fulltext_jobs")
     job = models.ForeignKey(Job, related_name="fulltext_jobs", on_delete=models.CASCADE)
     status = models.CharField(max_length=15, choices=FullTextState.choices, default=FullTextState.RETRIEVING)
+    worker_task_id = models.CharField(max_length=255, null=True, editable=False)
+    worker_deadline = models.DateTimeField(null=True, editable=False)
     error_str = models.CharField(max_length=1500, null=True, blank=True)
     link = models.CharField(max_length=1500)
         

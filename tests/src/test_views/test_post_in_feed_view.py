@@ -109,7 +109,14 @@ def test_new_create_post_job__existing(client, feed_posts):
 @pytest.mark.django_db
 def test_reindex_feed(client, feed_posts, api_schema):
     feed, posts = feed_posts
-    job = Job.objects.create(feed=feed)
+    job = Job.objects.create(
+        feed=feed,
+        extra_data={
+            "worker_queue": "backfill",
+            "historical_backfill": True,
+            "use_scrapfly_asp": False,
+        },
+    )
     with (
         patch("history4feed.app.views.task_helper.new_patch_posts_job") as mock_new_job,
         patch(
@@ -119,9 +126,10 @@ def test_reindex_feed(client, feed_posts, api_schema):
     ):
         mock_new_job.return_value = job
         resp = client.patch(f"/api/v1/feeds/{feed.id}/posts/reindex/")
-        mock_new_job.assert_called_once_with(feed, posts)
+        mock_new_job.assert_called_once_with(feed, posts, historical_backfill=True)
         mock_job_s_class.assert_called_once_with(job)
         assert resp.data["id"] == str(job.id)
         assert resp.data["feed_id"] == str(job.feed.id)
+        assert resp.data["extra_data"] == {"use_scrapfly_asp": False}
         api_schema['/api/v1/feeds/{feed_id}/posts/reindex/']['PATCH'].validate_response(Transport.get_st_response(resp))
 
