@@ -458,3 +458,43 @@ def test_get_full_text_propagates_soft_timeout(mock_fetch, dummy_url):
         get_full_text(dummy_url, use_scrapfly_asp=False)
 
     mock_fetch.assert_called_once()
+
+
+def test_get_full_text_recovers_article_when_readability_selects_signup(dummy_url):
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    body = (
+        "The incident response team published evidence from the investigation and shared "
+        "the findings with affected organisations to help them assess their exposure. "
+    ) * 8
+    signup = "Get the latest security alerts and tutorials delivered to your inbox."
+    page = f"""
+    <main>
+      <article><p>{body}</p></article>
+      <article><p>More news</p></article>
+      <div><h2>Stay in the Loop</h2><p>{signup}</p></div>
+    </main>
+    """
+    with patch(
+        "history4feed.h4fscripts.h4f.ReadabilityDocument",
+        side_effect=ReadabilityDocument,
+    ) as readability:
+        readability.side_effect = [
+            MagicMock(summary=lambda: f"<div><p>{signup}</p></div>"),
+            ReadabilityDocument(f"<article><p>{body}</p></article>", url=dummy_url),
+        ]
+        result = extract_article_html(page, dummy_url)
+    assert "incident response team" in result
+    assert signup not in result
+
+
+def test_extract_article_html_keeps_short_content_with_ambiguous_articles(dummy_url):
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    body = "This related story appears alongside the article. " * 20
+    page = f"<article><p>{body}</p></article><article><p>{body}</p></article>"
+    summary = "<p>Subscribe to our newsletter.</p>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert extract_article_html(page, dummy_url) == summary
+        readability.assert_called_once_with(page, url=dummy_url)

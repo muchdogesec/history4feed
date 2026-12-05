@@ -7,6 +7,7 @@ import os
 from history4feed.app.settings import history4feed_server_settings as settings
 import requests
 from dateutil.parser import parse as parse_date
+from lxml import html
 from readability import Document as ReadabilityDocument
 import brotli
 from types import SimpleNamespace
@@ -155,13 +156,44 @@ def parse_feed_from_url(url):
     return parse_feed_from_content(data, url)
 
 
+def extract_article_html(page: str, url: str) -> str:
+    summary = ReadabilityDocument(page, url=url).summary()
+    summary_text = html.fragment_fromstring(summary, create_parent=True).text_content()
+    summary_words = len(summary_text.split())
+    signup_cues = ("subscribe", "sign up", "stay in the loop", "newsletter", "delivered to your inbox")
+    if summary_words >= 60 or not any(cue in summary_text.casefold() for cue in signup_cues):
+        return summary
+
+    # A short result can be a signup or other site furniture. Look for an
+    # unambiguous article with substantial paragraph text before replacing it.
+    document = html.document_fromstring(page, base_url=url)
+    articles = []
+    for article in document.xpath("//article[not(ancestor::article)]"):
+        words = sum(len(paragraph.text_content().split()) for paragraph in article.xpath(".//p"))
+        articles.append((words, article))
+
+    articles.sort(key=lambda item: item[0], reverse=True)
+    if not articles:
+        return summary
+    article_words, article = articles[0]
+    runner_up_words = articles[1][0] if len(articles) > 1 else 0
+    if article_words < max(60, summary_words * 3, runner_up_words * 2):
+        return summary
+
+    article_html = html.tostring(article, encoding="unicode")
+    candidate = ReadabilityDocument(article_html, url=url).summary()
+    candidate_words = len(html.fragment_fromstring(candidate, create_parent=True).text_content().split())
+    if candidate_words >= max(60, summary_words * 3):
+        return candidate
+    return summary
+
+
 def get_full_text(link, use_scrapfly_asp):
     try:
         page, content_type, url = fetch_page_with_retries(
             link, use_scrapfly_asp=use_scrapfly_asp
         )
-        doc = ReadabilityDocument(page.decode(), url=url)
-        return doc.summary(), content_type
+        return extract_article_html(page.decode(), url), content_type
     except SoftTimeLimitExceeded:
         raise
     except BaseException as e:
