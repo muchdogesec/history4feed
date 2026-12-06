@@ -649,3 +649,20 @@ def test_extract_article_html_recovers_cyber_press_subheadings_for_matching_body
         assert extract_article_html(body + body, url) == summary
         assert extract_article_html(body.replace("affected software", "another product"), url) == summary
         assert extract_article_html(body, "https://example.org/example-article/") == summary
+
+
+def test_extract_article_html_preserves_linked_cisa_resource_lists_for_matching_body():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "<p>This guidance covers deployment and operational controls.</p>"
+    links = '<ul><li><a href="/guidance">Read the related guidance</a></li></ul>'
+    summary = f"<div>{paragraph}</div>"
+    body = f'<div class="l-full__main">{paragraph}{links}</div>'
+    page = f"<main>{body}</main>"
+    url = "https://www.cisa.gov/resources-tools/resources/example-guidance"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert 'href="https://www.cisa.gov/guidance"' in extract_article_html(page, url)
+        assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
+        assert extract_article_html(page.replace("deployment", "another topic"), url) == summary
+        assert extract_article_html(page, url.replace("www.cisa.gov", "example.org")) == summary
