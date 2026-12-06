@@ -203,15 +203,20 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
-    if (
-        location.scheme == "https"
-        and location.netloc == "www.cisa.gov"
-        and re.fullmatch(r"/resources-tools/resources/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
-    ):
+    linked_resource_layouts = {
+        "www.cisa.gov": (
+            r"/resources-tools/resources/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]',
+        ),
+        "cyble.com": (
+            r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//article[contains(concat(" ", normalize-space(@class), " "), " cbp-article ")]',
+        ),
+    }
+    layout = linked_resource_layouts.get(location.netloc)
+    if location.scheme == "https" and layout and re.fullmatch(layout[0], location.path):
         document = html.document_fromstring(page, base_url=url)
-        bodies = document.xpath(
-            '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]'
-        )
+        bodies = document.xpath(layout[1])
         if len(bodies) == 1:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
             linked_item_xpath = ".//li[.//a[@href]]"
