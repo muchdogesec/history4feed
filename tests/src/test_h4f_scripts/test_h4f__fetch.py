@@ -666,3 +666,19 @@ def test_extract_article_html_preserves_linked_cisa_resource_lists_for_matching_
         assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
         assert extract_article_html(page.replace("deployment", "another topic"), url) == summary
         assert extract_article_html(page, url.replace("www.cisa.gov", "example.org")) == summary
+
+
+def test_extract_article_html_preserves_linked_cyble_article_lists_for_matching_body():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "<p>The advisory describes the issue and offers mitigations.</p>"
+    links = '<ul><li><a href="/guidance">Read the vendor guidance</a></li></ul>'
+    summary = f"<div>{paragraph}</div>"
+    page = f'<article class="cbp-article">{paragraph}{links}</article>'
+    url = "https://cyble.com/blog/example-advisory/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert 'href="https://cyble.com/guidance"' in extract_article_html(page, url)
+        assert extract_article_html(page + page, url) == summary
+        assert extract_article_html(page.replace("the issue", "another issue"), url) == summary
+        assert extract_article_html(page, url.replace("/blog/", "/other/")) == summary
