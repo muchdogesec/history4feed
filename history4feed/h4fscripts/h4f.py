@@ -8,6 +8,7 @@ from history4feed.app.settings import history4feed_server_settings as settings
 import requests
 from dateutil.parser import parse as parse_date
 from lxml import html
+from lxml_html_clean import Cleaner
 from readability import Document as ReadabilityDocument
 import brotli
 from types import SimpleNamespace
@@ -165,11 +166,18 @@ def extract_article_html(page: str, url: str) -> str:
         return summary
 
     # A short result can be a signup or other site furniture. Look for an
-    # unambiguous article with substantial paragraph text before replacing it.
+    # unambiguous article with substantial body text before replacing it.
+    # Lists and tables can contain most of the text in a roundup.
     document = html.document_fromstring(page, base_url=url)
     articles = []
     for article in document.xpath("//article[not(ancestor::article)]"):
-        words = sum(len(paragraph.text_content().split()) for paragraph in article.xpath(".//p"))
+        blocks = article.xpath(".//*[self::p or self::li or self::td or self::th]")
+        body = set(blocks)
+        words = sum(
+            len(block.text_content().split())
+            for block in blocks
+            if body.isdisjoint(block.iterancestors())
+        )
         articles.append((words, article))
 
     articles.sort(key=lambda item: item[0], reverse=True)
@@ -182,7 +190,13 @@ def extract_article_html(page: str, url: str) -> str:
 
     article_html = html.tostring(article, encoding="unicode")
     candidate = ReadabilityDocument(article_html, url=url).summary()
-    candidate_words = len(html.fragment_fromstring(candidate, create_parent=True).text_content().split())
+    candidate_node = html.fragment_fromstring(candidate, create_parent=True)
+    candidate_words = len(candidate_node.text_content().split())
+    if article.xpath(".//table[.//td]") and not candidate_node.xpath(".//table[.//td]"):
+        # Readability can drop data tables even inside the selected article.
+        cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+        cleaned.make_links_absolute(url, resolve_base_href=False)
+        return html.tostring(cleaned, encoding="unicode")
     if candidate_words >= max(60, summary_words * 3):
         return candidate
     return summary
