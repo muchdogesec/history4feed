@@ -46,7 +46,8 @@ PUBDATE_TAGS =  [
 
 
 def fetch_page_with_retries(
-    url, retry_count=3, sleep_seconds=settings.WAYBACK_SLEEP_SECONDS, **kwargs
+    url, retry_count=3, sleep_seconds=settings.WAYBACK_SLEEP_SECONDS,
+    *, retry_missing=True, **kwargs,
 ):
     ua = fake_useragent.UserAgent()
     session = requests.Session()
@@ -71,6 +72,10 @@ def fetch_page_with_retries(
             return fetch_page(session, url, **kwargs)
         except (FatalError, SoftTimeLimitExceeded):
             raise
+        except MissingPage as e:
+            if not retry_missing:
+                raise
+            error = e
         except BaseException as e:
             error = e
     raise ConnectionError(
@@ -80,6 +85,10 @@ def fetch_page_with_retries(
 
 class FatalError(Exception):
     pass
+
+
+class MissingPage(history4feedException):
+    """The destination returned HTTP 404 or 410."""
 
 
 def as_bytes(data):
@@ -106,7 +115,8 @@ def fetch_page(
     resp: requests.Response = session.get(url, headers=headers)
     content = resp.content
     if not resp.ok:
-        raise history4feedException(
+        error_type = MissingPage if resp.status_code in (404, 410) else history4feedException
+        raise error_type(
             f"GET Request failed for `{url}`, status: {resp.status_code}, reason: {resp.reason}"
         )
 
@@ -139,7 +149,8 @@ def fetch_with_scapfly(session, url, headers, proxy_apikey, use_scrapfly_asp=Fal
             f"Got server error {result.status_code} from `{url}`, stopping"
         )
     if result.status_code > 399:
-        raise history4feedException(
+        error_type = MissingPage if result.status_code in (404, 410) else history4feedException
+        raise error_type(
             f"PROXY_GET Request failed for `{url}`, status: {result.status_code}, reason: {result.status}"
         )
     elif result.status_code > 299:
