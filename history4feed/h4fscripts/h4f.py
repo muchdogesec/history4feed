@@ -212,6 +212,10 @@ def extract_article_html(page: str, url: str) -> str:
             r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",
             '//article[contains(concat(" ", normalize-space(@class), " "), " cbp-article ")]',
         ),
+        "securityboulevard.com": (
+            r"/[0-9]{4}/[0-9]{2}/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//article//*[contains(concat(" ", normalize-space(@class), " "), " article-body ")]',
+        ),
     }
     layout = linked_resource_layouts.get(location.netloc)
     if location.scheme == "https" and layout and re.fullmatch(layout[0], location.path):

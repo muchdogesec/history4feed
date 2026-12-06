@@ -682,3 +682,21 @@ def test_extract_article_html_preserves_linked_cyble_article_lists_for_matching_
         assert extract_article_html(page + page, url) == summary
         assert extract_article_html(page.replace("the issue", "another issue"), url) == summary
         assert extract_article_html(page, url.replace("/blog/", "/other/")) == summary
+
+
+def test_extract_article_html_preserves_security_boulevard_linked_references():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "<p>The article describes the advisory and links to related guidance.</p>"
+    summary = f"<div>{paragraph}</div>"
+    linked = '<ul><li><a href="/reference">Related guidance</a></li></ul>'
+    page = f'<article><aside>Share</aside><div class="article-body">{paragraph}{linked}</div></article>'
+    url = "https://securityboulevard.com/2026/12/advisory-summary/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        captured = extract_article_html(page, url)
+        assert 'href="https://securityboulevard.com/reference"' in captured
+        assert "Share" not in captured
+        assert extract_article_html(page + page, url) == summary
+        assert extract_article_html(page.replace("the advisory", "a different document"), url) == summary
+        assert extract_article_html(page, url.replace("/2026/12/", "/feed/")) == summary
