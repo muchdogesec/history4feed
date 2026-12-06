@@ -519,3 +519,27 @@ def test_extract_article_html_recovers_list_and_table_roundup(dummy_url):
         assert "<table>" in captured
         assert "bad()" not in captured
         readability.assert_called_with(article, url=dummy_url)
+
+
+def test_extract_article_html_recovers_ncsc_article_from_short_summary():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "The publisher article includes guidance and clear supporting context. " * 12
+    page = f"""
+    <main><div id="block-ennerdale-mainpagecontent">
+        <div class="c-layout-main">
+            <p>{paragraph}</p><a href="/news/related">Related</a>
+            <button onclick="void(0)"><h3>Extra guidance</h3></button>
+        </div>
+    </div></main>
+    """
+    url = "https://www.ncsc.gov.uk/news/test-article"
+    navigation = "<p>Home News Guidance</p>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = navigation
+        result = extract_article_html(page, url)
+        assert paragraph.strip() in result
+        assert "<h3>Extra guidance</h3>" in result
+        assert "<button" not in result and "onclick" not in result
+        assert 'href="https://www.ncsc.gov.uk/news/related"' in result
+        assert extract_article_html(page, "https://other.example/news/test-article") == navigation
