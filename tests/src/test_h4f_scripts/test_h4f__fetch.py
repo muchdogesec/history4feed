@@ -543,3 +543,22 @@ def test_extract_article_html_recovers_ncsc_article_from_short_summary():
         assert "<button" not in result and "onclick" not in result
         assert 'href="https://www.ncsc.gov.uk/news/related"' in result
         assert extract_article_html(page, "https://other.example/news/test-article") == navigation
+
+
+def test_extract_article_html_preserves_cosmicbytez_table_in_long_article():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "The publisher article includes guidance and clear supporting context. " * 12
+    summary = f"<p>{paragraph}</p>"
+    page = f"""
+    <article class="prose prose-invert">
+        {summary}
+        <table><tr><th>Product</th><td>Example product</td></tr></table>
+    </article>
+    <article><p>Related reading.</p></article>
+    """
+    url = "https://labs.cosmicbytez.ca/news/test-article"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert "<td>Example product</td>" in extract_article_html(page, url)
+        assert extract_article_html(page, "https://other.example/news/test-article") == summary

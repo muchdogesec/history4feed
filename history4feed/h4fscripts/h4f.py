@@ -159,10 +159,26 @@ def parse_feed_from_url(url):
 
 def extract_article_html(page: str, url: str) -> str:
     summary = ReadabilityDocument(page, url=url).summary()
-    summary_text = html.fragment_fromstring(summary, create_parent=True).text_content()
+    summary_node = html.fragment_fromstring(summary, create_parent=True)
+    summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
+    location = urlsplit(url)
+    if (
+        location.scheme == "https"
+        and location.netloc == "labs.cosmicbytez.ca"
+        and location.path.startswith(("/news/", "/security/"))
+        and not summary_node.xpath(".//table[.//td]")
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        articles = document.xpath(
+            '//article[contains(concat(" ", normalize-space(@class), " "), " prose ")]'
+        )
+        if len(articles) == 1 and articles[0].xpath(".//table[.//td]"):
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(articles[0])
+            cleaned.make_links_absolute(url, resolve_base_href=False)
+            return html.tostring(cleaned, encoding="unicode")
+
     if summary_words < 60:
-        location = urlsplit(url)
         if (
             location.scheme == "https"
             and location.netloc == "www.ncsc.gov.uk"
