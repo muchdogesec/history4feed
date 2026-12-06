@@ -577,3 +577,25 @@ def test_extract_article_html_recovers_security_affairs_roundup_links():
         assert 'href="https://securityaffairs.com/story0.html"' in result
         assert result.count("<p>") == 4
         assert extract_article_html(page, "https://other.example/100/news/roundup.html") == summary
+
+
+@pytest.mark.parametrize("path", [
+    "/news-events/ics-advisories/icsa-26-335-01",
+    "/news-events/ics-medical-advisories/icsma-26-335-02",
+])
+def test_extract_article_html_recovers_cisa_advisory_table_cells(path):
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    summary = "<p>Advisory summary.</p><table><tr><td>Product</td></tr></table>"
+    table = "<table><tr><td>Product</td><td>Supported versions</td></tr></table>"
+    body = f'<section class="l-full__main"><p>Advisory summary.</p>{table}</section>'
+    page = f"<main>{body}</main>"
+    url = f"https://www.cisa.gov{path}"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert table in extract_article_html(page, url)
+        assert extract_article_html(page, f"https://other.example{path}") == summary
+        assert extract_article_html(page, f"{url}/extra") == summary
+        assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
+        readability.return_value.summary.return_value = table
+        assert extract_article_html(page, url) == table

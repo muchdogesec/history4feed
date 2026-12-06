@@ -4,6 +4,7 @@ import time
 from io import BytesIO, StringIO
 from xml.dom.minidom import Element, parse
 import os
+import re
 from history4feed.app.settings import history4feed_server_settings as settings
 import requests
 from dateutil.parser import parse as parse_date
@@ -177,6 +178,25 @@ def extract_article_html(page: str, url: str) -> str:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(articles[0])
             cleaned.make_links_absolute(url, resolve_base_href=False)
             return html.tostring(cleaned, encoding="unicode")
+
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.cisa.gov"
+        and re.fullmatch(
+            r"/news-events/(?:ics-advisories/icsa|ics-medical-advisories/icsma)"
+            r"-[0-9]{2}-[0-9]{3}-[0-9]{2}/?",
+            location.path,
+        )
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            if len(cleaned.xpath(".//table//td")) > len(summary_node.xpath(".//table//td")):
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
 
     if (
         location.scheme == "https"
