@@ -562,3 +562,18 @@ def test_extract_article_html_preserves_cosmicbytez_table_in_long_article():
         readability.return_value.summary.return_value = summary
         assert "<td>Example product</td>" in extract_article_html(page, url)
         assert extract_article_html(page, "https://other.example/news/test-article") == summary
+
+
+def test_extract_article_html_recovers_security_affairs_roundup_links():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    summary = "<p>Site navigation and other unrelated content.</p>"
+    body = "The article describes relevant defensive findings and provides a reference." * 5
+    paragraphs = "".join(f'<p>{body} <a href="/story{i}.html">Source</a></p>' for i in range(4))
+    page = f'<div class="article-details-block">{paragraphs}</div>'
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = extract_article_html(page, "https://securityaffairs.com/100/news/roundup.html")
+        assert 'href="https://securityaffairs.com/story0.html"' in result
+        assert result.count("<p>") == 4
+        assert extract_article_html(page, "https://other.example/100/news/roundup.html") == summary
