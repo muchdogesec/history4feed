@@ -461,14 +461,27 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
     back_off_seconds = settings.WAYBACK_SLEEP_SECONDS
     all_posts: list[models.Post] = []
     parsed_feed = {}
-    for i in range(settings.REQUEST_RETRY_COUNT):
+    options = job.extra_data
+    live_discovery = (
+        options.get("use_feed_url_only") is True
+        and not options.get("force_full_fetch")
+        and not options.get("historical_backfill")
+    )
+    attempts = min(settings.REQUEST_RETRY_COUNT, 2) if live_discovery else settings.REQUEST_RETRY_COUNT
+    for i in range(attempts):
         error = None
         if i != 0:
             time.sleep(back_off_seconds)
         try:
             if job.is_cancelled():
                 raise JobCancelled("job was terminated by user")
-            data, content_type, url = h4f.fetch_page_with_retries(url)
+            if live_discovery:
+                # The outer loop owns retries so a live poll cannot multiply its attempts.
+                data, content_type, url = h4f.fetch_page_with_retries(
+                    url, retry_count=0, timeout=h4f.FEED_HTTP_TIMEOUT,
+                )
+            else:
+                data, content_type, url = h4f.fetch_page_with_retries(url)
             parsed_feed = h4f.parse_feed_from_content(data, url)
             match parsed_feed["feed_type"]:
                 case models.FeedType.ATOM:
