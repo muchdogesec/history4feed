@@ -92,19 +92,20 @@ def as_bytes(data):
         raise TypeError(f"data must be bytes or str, got {type(data)}")
 
 def fetch_page(
-    session, url, headers=None, use_scrapfly_asp=False, **kwargs
+    session, url, headers=None, use_scrapfly_asp=False, timeout=None, **kwargs
 ) -> tuple[bytes, str, str]:
     proxy_apikey = settings.SCRAPFLY_APIKEY
     headers = headers or {}
+    request_options = {} if timeout is None else {"timeout": timeout}
 
     if proxy_apikey:
         headers, result = fetch_with_scapfly(
-            session, url, headers, proxy_apikey, use_scrapfly_asp
+            session, url, headers, proxy_apikey, use_scrapfly_asp, **request_options
         )
         return as_bytes(result.content), result.content_type, result.url
 
     logger.info(f"Fetching `{url}`")
-    resp: requests.Response = session.get(url, headers=headers)
+    resp: requests.Response = session.get(url, headers=headers, **request_options)
     content = resp.content
     if not resp.ok:
         raise history4feedException(
@@ -119,7 +120,7 @@ def fetch_page(
     return content, resp.headers.get("content-type"), resp.url
 
 
-def fetch_with_scapfly(session, url, headers, proxy_apikey, use_scrapfly_asp=False):
+def fetch_with_scapfly(session, url, headers, proxy_apikey, use_scrapfly_asp=False, *, timeout=None):
     logger.info(f"Fetching `{url}` via scrapfly.io")
     headers = dict((f"headers[{k}]", v) for k, v in headers.items())
     params = dict(
@@ -130,7 +131,8 @@ def fetch_with_scapfly(session, url, headers, proxy_apikey, use_scrapfly_asp=Fal
     )
     if use_scrapfly_asp:
         params["asp"] = "true"
-    resp = session.get("https://api.scrapfly.io/scrape", params=params)
+    request_options = {} if timeout is None else {"timeout": timeout}
+    resp = session.get("https://api.scrapfly.io/scrape", params=params, **request_options)
     json_data = resp.json()
     if resp.status_code != 200:
         raise ScrapflyError(json_data)
@@ -148,13 +150,16 @@ def fetch_with_scapfly(session, url, headers, proxy_apikey, use_scrapfly_asp=Fal
             f"PROXY_GET for `{url}` redirected, status: {result.status_code}, reason: {result.status}"
         )
     if getattr(result, 'format', None) in ["blob", "clob"]:
-        blob_resp = session.get(result.content, params=dict(key=proxy_apikey))
+        blob_resp = session.get(result.content, params=dict(key=proxy_apikey), **request_options)
         result.content = blob_resp.content
     return headers, result
 
 
+FEED_HTTP_TIMEOUT = (10, 90)
+
+
 def parse_feed_from_url(url):
-    data, content_type, url = fetch_page_with_retries(url, retry_count=0)
+    data, content_type, url = fetch_page_with_retries(url, retry_count=0, timeout=FEED_HTTP_TIMEOUT)
     return parse_feed_from_content(data, url)
 
 

@@ -373,7 +373,7 @@ def test_parse_feed_from_url(mock_parse: MagicMock, mock_fetch: MagicMock):
     mock_fetch.return_value = [1, 2, 3]
     url = "https://soem.url/"
     parse_feed_from_url(url)
-    mock_fetch.assert_called_once_with(url, retry_count=0)
+    mock_fetch.assert_called_once_with(url, retry_count=0, timeout=(10, 90))
     mock_parse.assert_called_once_with(1, 3)
 
 
@@ -599,3 +599,38 @@ def test_extract_article_html_recovers_cisa_advisory_table_cells(path):
         assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
         readability.return_value.summary.return_value = table
         assert extract_article_html(page, url) == table
+
+
+@patch("history4feed.h4fscripts.h4f.requests.Session")
+def test_feed_fetch_direct_timeout_does_not_retry(mock_session, settings, dummy_url):
+    from requests import ReadTimeout
+
+    settings.HISTORY4FEED_SETTINGS = {"SCRAPFLY_APIKEY": None}
+    session = mock_session.return_value
+    session.get.side_effect = ReadTimeout("simulated read timeout")
+    with pytest.raises(ConnectionError) as failure:
+        parse_feed_from_url(dummy_url)
+
+    assert isinstance(failure.value.__cause__, ReadTimeout)
+    assert session.get.call_count == 1
+    assert session.get.call_args.kwargs["timeout"] == (10, 90)
+
+
+@patch("history4feed.h4fscripts.h4f.requests.Session")
+def test_feed_fetch_proxy_bounds_scrape_and_blob_requests(mock_session, settings, dummy_url):
+    settings.HISTORY4FEED_SETTINGS = {"SCRAPFLY_APIKEY": "fixture"}
+    session = mock_session.return_value
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"result": {
+        "content": "https://example.com/feed.xml",
+        "content_type": "application/rss+xml",
+        "format": "blob",
+        "url": dummy_url,
+        "status_code": 200,
+    }}
+    session.get.side_effect = [response, MagicMock(content=b"<rss/>")]
+    with patch("history4feed.h4fscripts.h4f.parse_feed_from_content") as parse:
+        parse_feed_from_url(dummy_url)
+
+    assert [c.kwargs["timeout"] for c in session.get.call_args_list] == [(10, 90), (10, 90)]
+    parse.assert_called_once_with(b"<rss/>", dummy_url)
