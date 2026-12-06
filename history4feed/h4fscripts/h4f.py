@@ -205,6 +205,29 @@ def extract_article_html(page: str, url: str) -> str:
 
     if (
         location.scheme == "https"
+        and location.netloc == "www.cisa.gov"
+        and re.fullmatch(r"/resources-tools/resources/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            linked_item_xpath = ".//li[.//a[@href]]"
+            article_items = {" ".join(item.text_content().split()) for item in cleaned.xpath(linked_item_xpath)}
+            summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(linked_item_xpath)}
+            body_text_xpath = ".//text()[not(ancestor::li[.//a[@href]])]"
+            if (
+                summary_items < article_items
+                and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
+                == " ".join(" ".join(summary_node.xpath(body_text_xpath)).split())
+            ):
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
+    if (
+        location.scheme == "https"
         and location.netloc == "securityaffairs.com"
         and location.path.endswith(".html")
         and not summary_node.xpath(".//a[@href]")
