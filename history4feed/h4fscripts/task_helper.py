@@ -468,7 +468,7 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
         try:
             if job.is_cancelled():
                 raise JobCancelled("job was terminated by user")
-            data, content_type, url = h4f.fetch_page_with_retries(url)
+            data, content_type, url = h4f.fetch_page_with_retries(url, retry_missing=False)
             parsed_feed = h4f.parse_feed_from_content(data, url)
             match parsed_feed["feed_type"]:
                 case models.FeedType.ATOM:

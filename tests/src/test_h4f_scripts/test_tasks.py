@@ -6,7 +6,7 @@ import pytest
 from history4feed.app import models
 from history4feed.app.models import Feed, FeedType, FullTextState, FulltextJob, Job, Post
 from history4feed.h4fscripts import exceptions
-from history4feed.h4fscripts.h4f import PostDict
+from history4feed.h4fscripts.h4f import MissingPage, PostDict
 from history4feed.h4fscripts.task_helper import (
     JobCancelled,
     add_post_to_db,
@@ -489,8 +489,24 @@ def test_retrieve_posts_from_serper():
         assert len(results) == 4
         mock_add_post_to_db.call_count == 4
 
-def test_retrieve_posts_from_url():
-    pass
+@pytest.mark.parametrize("status", [404, 410])
+@pytest.mark.parametrize("use_proxy", [False, True])
+def test_retrieve_missing_feed_without_retry(status, use_proxy, dummy_feed, dummy_job, settings):
+    url = "https://example.test/feed.xml"
+    settings.HISTORY4FEED_SETTINGS = {"SCRAPFLY_APIKEY": "fixture" if use_proxy else None}
+    with patch("history4feed.h4fscripts.h4f.requests.Session") as session, patch("time.sleep") as sleep:
+        response = session.return_value.get.return_value
+        response.content = b""
+        response.ok = False
+        response.status_code = 200 if use_proxy else status
+        response.json.return_value = {"result": {"status_code": status, "status": "DONE"}}
+        parsed, posts, error = retrieve_posts_from_url(url, dummy_feed, dummy_job)
+    assert (parsed, posts) == ({}, [])
+    assert isinstance(error, MissingPage)
+    assert str(status) in str(error)
+    session.return_value.get.assert_called_once()
+    sleep.assert_not_called()
+    dummy_feed.save.assert_not_called()
 
 
 @pytest.fixture
@@ -525,7 +541,7 @@ def test_retrieve_posts_rss_success(mock_sleep, mock_fetch, mock_parse_feed, moc
     assert parsed_feed['feed_type'] == FeedType.RSS
     assert all_posts == [post1, post2]
     assert error is None
-    mock_fetch.assert_called_once_with(url)
+    mock_fetch.assert_called_once_with(url, retry_missing=False)
     dummy_feed.save.assert_called_once()
 
 
