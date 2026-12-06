@@ -587,6 +587,34 @@ def test_retrieve_posts_connection_error_retries(mock_sleep, mock_fetch, dummy_f
     assert mock_sleep.call_count == 2  # called only after the first attempt fails
 
 
+@pytest.mark.parametrize(
+    ("options", "attempts", "fetch_options"),
+    [
+        ({"use_feed_url_only": True}, 2, {"retry_count": 0, "timeout": (10, 90)}),
+        ({"use_feed_url_only": True, "force_full_fetch": True}, 5, {}),
+        ({"use_feed_url_only": True, "historical_backfill": True}, 5, {}),
+        ({"use_feed_url_only": False}, 5, {}),
+    ],
+)
+@patch("history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries", side_effect=ConnectionError("Timeout"))
+@patch("history4feed.h4fscripts.task_helper.time.sleep")
+def test_scheduled_discovery_has_one_bounded_retry(
+    mock_sleep, mock_fetch, dummy_feed, dummy_job, settings, options, attempts, fetch_options,
+):
+    settings.HISTORY4FEED_SETTINGS = {**getattr(settings, "HISTORY4FEED_SETTINGS", {}), "REQUEST_RETRY_COUNT": 5}
+    dummy_job.extra_data = options
+    url = "https://example.test/rss"
+
+    parsed, posts, error = retrieve_posts_from_url(url, dummy_feed, dummy_job)
+
+    assert parsed == {}
+    assert posts == []
+    assert isinstance(error, ConnectionError)
+    assert mock_fetch.call_count == attempts
+    assert mock_sleep.call_count == attempts - 1
+    mock_fetch.assert_called_with(url, **fetch_options)
+
+
 @patch("history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries")
 @patch("history4feed.h4fscripts.task_helper.add_post_to_db")
 @patch("time.sleep")
