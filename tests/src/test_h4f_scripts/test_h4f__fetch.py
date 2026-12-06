@@ -498,3 +498,24 @@ def test_extract_article_html_keeps_short_content_with_ambiguous_articles(dummy_
         readability.return_value.summary.return_value = summary
         assert extract_article_html(page, dummy_url) == summary
         readability.assert_called_once_with(page, url=dummy_url)
+
+
+def test_extract_article_html_recovers_list_and_table_roundup(dummy_url):
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    entry = "The response team confirmed the incident and notified affected users."
+    signup = "Subscribe to our newsletter."
+    items = f"<li><p>{entry}</p></li>" * 5
+    rows = f"<tr><td>{entry}</td></tr>" * 5
+    article = f"<article><ul>{items}</ul><table>{rows}</table><script>bad()</script></article>"
+    page = f"<main>{article}<article><p>More news</p></article><p>{signup}</p></main>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.side_effect = [
+            MagicMock(summary=lambda: f"<p>{signup}</p>"),
+            MagicMock(summary=lambda: f"<ul>{items}</ul>"),
+        ]
+        captured = extract_article_html(page, dummy_url)
+        assert captured.count(entry) == 10
+        assert "<table>" in captured
+        assert "bad()" not in captured
+        readability.assert_called_with(article, url=dummy_url)
