@@ -634,3 +634,18 @@ def test_feed_fetch_proxy_bounds_scrape_and_blob_requests(mock_session, settings
 
     assert [c.kwargs["timeout"] for c in session.get.call_args_list] == [(10, 90), (10, 90)]
     parse.assert_called_once_with(b"<rss/>", dummy_url)
+
+
+def test_extract_article_html_recovers_cyber_press_subheadings_for_matching_body():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "<p>The article describes the affected software and its mitigations.</p>"
+    summary = f"<div>{paragraph}</div>"
+    body = f'<div class="td-post-content"><h2>Mitigations</h2>{paragraph}</div>'
+    url = "https://cyberpress.org/example-article/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert "<h2>Mitigations</h2>" in extract_article_html(body, url)
+        assert extract_article_html(body + body, url) == summary
+        assert extract_article_html(body.replace("affected software", "another product"), url) == summary
+        assert extract_article_html(body, "https://example.org/example-article/") == summary
