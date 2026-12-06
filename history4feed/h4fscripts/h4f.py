@@ -21,7 +21,7 @@ from .exceptions import (
     ScrapflyError,
 )
 import fake_useragent
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from celery.exceptions import SoftTimeLimitExceeded
 
 
@@ -161,6 +161,28 @@ def extract_article_html(page: str, url: str) -> str:
     summary = ReadabilityDocument(page, url=url).summary()
     summary_text = html.fragment_fromstring(summary, create_parent=True).text_content()
     summary_words = len(summary_text.split())
+    if summary_words < 60:
+        location = urlsplit(url)
+        if (
+            location.scheme == "https"
+            and location.netloc == "www.ncsc.gov.uk"
+            and location.path.startswith(("/news/", "/blog-post/"))
+        ):
+            document = html.document_fromstring(page, base_url=url)
+            columns = document.xpath(
+                '//*[@id="block-ennerdale-mainpagecontent"]'
+                '//*[contains(concat(" ", normalize-space(@class), " "), " c-layout-main ")]'
+            )
+            if len(columns) == 1:
+                column = columns[0]
+                # The headings of inline article accordions live inside buttons.
+                for heading_button in column.xpath(".//button[.//h3]"):
+                    heading_button.drop_tag()
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(column)
+                if len(cleaned.text_content().split()) >= max(60, summary_words * 3):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
     signup_cues = ("subscribe", "sign up", "stay in the loop", "newsletter", "delivered to your inbox")
     if summary_words >= 60 or not any(cue in summary_text.casefold() for cue in signup_cues):
         return summary
