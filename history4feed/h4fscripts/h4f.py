@@ -240,6 +240,33 @@ def extract_article_html(page: str, url: str) -> str:
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        location.scheme == "https"
+        and location.netloc == "cyberpress.org"
+        and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//*[contains(concat(" ", normalize-space(@class), " "), " td-post-content ")]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            summary_headings = {
+                " ".join(heading.text_content().split()) for heading in summary_node.xpath(".//h2")
+            }
+            article_headings = {
+                " ".join(heading.text_content().split()) for heading in cleaned.xpath(".//h2")
+            }
+            # Recover missing subheadings only when both captures contain the same body text.
+            body_text_xpath = ".//text()[not(ancestor::h2)]"
+            if (
+                summary_headings < article_headings
+                and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
+                == " ".join(" ".join(summary_node.xpath(body_text_xpath)).split())
+            ):
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     signup_cues = ("subscribe", "sign up", "stay in the loop", "newsletter", "delivered to your inbox")
     if summary_words >= 60 or not any(cue in summary_text.casefold() for cue in signup_cues):
         return summary
