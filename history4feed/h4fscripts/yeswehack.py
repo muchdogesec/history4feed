@@ -70,7 +70,11 @@ def fetch_legacy_article(link):
     if not slug:
         return None
     target = article_catalog(int(time.monotonic() // 900)).get(slug)
-    if not target:
+    return fetch_canonical_article(target) if target else None
+
+
+def fetch_canonical_article(target):
+    if not publisher_slug(target, CANONICAL_PATH):
         return None
     try:
         body = fetch_publisher_response(target, {"text/html"})

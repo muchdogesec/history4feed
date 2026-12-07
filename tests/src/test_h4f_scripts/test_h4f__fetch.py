@@ -401,6 +401,44 @@ def test_get_full_text_keeps_complete_resolved_yeswehack_article():
     generic_extract.assert_not_called()
 
 
+def test_get_full_text_keeps_a_direct_canonical_yeswehack_article():
+    url = "https://www.yeswehack.com/news/unique-article"
+    paragraph = " ".join(["Publisher article body."] * 25)
+    page = f"""
+      <html><head><link rel="canonical" href="{url}"></head>
+      <body><main><article><p>{paragraph}</p><ul><li>List entry</li></ul>
+      </article></main></body></html>
+    """
+    with patch(
+        "history4feed.h4fscripts.yeswehack.fetch_publisher_response", return_value=page.encode(),
+    ) as fetch, patch("history4feed.h4fscripts.yeswehack.article_catalog") as catalog, patch(
+        "history4feed.h4fscripts.h4f.fetch_page_with_retries",
+    ) as fallback:
+        markup, content_type = get_full_text(url, use_scrapfly_asp=False)
+
+    assert content_type == "text/html"
+    assert paragraph in markup
+    assert "<li>List entry</li>" in markup
+    fetch.assert_called_once_with(url, {"text/html"})
+    catalog.assert_not_called()
+    fallback.assert_not_called()
+
+
+def test_get_full_text_uses_the_existing_fetch_when_publisher_canonical_differs():
+    url = "https://www.yeswehack.com/news/unique-article"
+    page = b'<html><head><link rel="canonical" href="https://other.example/"></head></html>'
+    with patch(
+        "history4feed.h4fscripts.yeswehack.fetch_publisher_response", return_value=page,
+    ), patch(
+        "history4feed.h4fscripts.h4f.fetch_page_with_retries",
+        return_value=(b"<article>Fallback</article>", "text/html", url),
+    ) as fallback, patch(
+        "history4feed.h4fscripts.h4f.extract_article_html", return_value="parsed",
+    ):
+        assert get_full_text(url, use_scrapfly_asp=False) == ("parsed", "text/html")
+    fallback.assert_called_once_with(url, use_scrapfly_asp=False)
+
+
 @patch(
     "history4feed.h4fscripts.h4f.fetch_page_with_retries",
     side_effect=Exception("failure"),
