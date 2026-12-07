@@ -29,6 +29,7 @@ DISCOVERY_HARD_LIMIT = 900
 DISCOVERY_RECOVERY_DELAY = timedelta(seconds=DISCOVERY_HARD_LIMIT + 60)
 FULLTEXT_RECOVERY_BATCH_SIZE = 16
 MAX_FULLTEXT_RECOVERY_ATTEMPTS = 2
+INITIAL_INDEX_GENERATION_HEADER = "history4feed_initial_index_generation"
 
 
 def get_lock_id(feed: models.Feed):
@@ -192,18 +193,19 @@ def recover_running_retrieval_jobs():
 
             job.dispatch_after = now + fulltext_recovery_delay()
             job.save(update_fields=["dispatch_after", "extra_data"])
-            resume_args = (str(job.id),)
+            resume_options = {"queue": job.extra_data.get("worker_queue")}
             if generation := job.extra_data.get("initial_index_generation"):
-                resume_args = (*resume_args, generation)
+                resume_options["headers"] = {INITIAL_INDEX_GENERATION_HEADER: generation}
             transaction.on_commit(
-                lambda args=resume_args, queue=job.extra_data.get("worker_queue"):
-                    resume_fulltext_retrieval.apply_async(args, queue=queue),
+                lambda job_id=str(job.id), options=resume_options:
+                    resume_fulltext_retrieval.apply_async((job_id,), **options),
                 robust=True,
             )
 
 
 @shared_task(bind=True)
 def resume_fulltext_retrieval(self, job_id, generation=0):
+    generation = (self.request.headers or {}).get(INITIAL_INDEX_GENERATION_HEADER, generation)
     with transaction.atomic():
         job = models.Job.objects.select_for_update().get(pk=job_id)
         if job.state != models.JobState.RUNNING or not job.extra_data.get("fulltext_ready"):
@@ -228,8 +230,10 @@ def resume_fulltext_retrieval(self, job_id, generation=0):
         return
 
     tasks = [retrieve_full_text.si(pk).set(queue=queue) for pk in ids]
-    resume_args = (job_id, generation) if generation else (job_id,)
-    tasks.append(resume_fulltext_retrieval.si(*resume_args).set(queue=queue))
+    continuation = resume_fulltext_retrieval.si(job_id).set(queue=queue)
+    if generation:
+        continuation.set(headers={INITIAL_INDEX_GENERATION_HEADER: generation})
+    tasks.append(continuation)
     workflow = celery.chain(tasks)
     workflow.stamp(job_id=str(job_id))
     return self.replace(workflow)

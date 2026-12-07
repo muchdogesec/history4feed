@@ -8,6 +8,7 @@ from history4feed.app.models import Feed, FeedType, FullTextState, FulltextJob, 
 from history4feed.h4fscripts import exceptions
 from history4feed.h4fscripts.h4f import PostDict
 from history4feed.h4fscripts.task_helper import (
+    INITIAL_INDEX_GENERATION_HEADER,
     JobCancelled,
     add_post_to_db,
     create_fulltexts_task_chain,
@@ -470,14 +471,20 @@ def test_first_index_dispatches_a_complete_manifest_in_bounded_turns(feed):
     ) as fetch:
         for generation, expected_count in enumerate([16, 16, 1]):
             with patch.object(resume_fulltext_retrieval, "replace") as replace:
-                resume_fulltext_retrieval.run(job.id, generation)
-                resume_fulltext_retrieval.run(job.id, generation)
+                for _ in range(2):
+                    with patch.object(resume_fulltext_retrieval.request, "headers", {
+                        INITIAL_INDEX_GENERATION_HEADER: generation,
+                    }):
+                        resume_fulltext_retrieval.run(job.id)
             replace.assert_called_once()
             workflow = replace.call_args.args[0]
             body_tasks = workflow.tasks[:-1]
             assert len(body_tasks) == expected_count
             assert workflow.tasks[-1].task == resume_fulltext_retrieval.name
-            assert workflow.tasks[-1].args == (job.id, generation + 1)
+            assert workflow.tasks[-1].args == (job.id,)
+            assert workflow.tasks[-1].options["headers"] == {
+                INITIAL_INDEX_GENERATION_HEADER: generation + 1,
+            }
             assert all(unit.options["queue"] == "backfill" for unit in workflow.tasks)
             for unit in body_tasks:
                 unit.apply(throw=True)
@@ -1107,7 +1114,10 @@ def test_initial_index_recovery_keeps_unclaimed_rows_after_worker_losses(
     with patch.object(resume_fulltext_retrieval, "apply_async") as publish:
         with django_capture_on_commit_callbacks(execute=True):
             recover_running_retrieval_jobs.run()
-        publish.assert_called_once_with((str(job.id), 5), queue="backfill")
+        publish.assert_called_once_with(
+            (str(job.id),), queue="backfill",
+            headers={INITIAL_INDEX_GENERATION_HEADER: 5},
+        )
 
     waiting.refresh_from_db()
     abandoned.refresh_from_db()
