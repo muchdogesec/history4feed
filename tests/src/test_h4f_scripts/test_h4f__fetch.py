@@ -903,3 +903,35 @@ def test_extract_article_html_removes_bleeping_computer_article_ads_before_reada
         ):
             extract_article_html(other_page, other_url)
             assert readability.call_args.args[0] == other_page
+
+
+def test_extract_article_html_restores_security_boulevard_table_with_matching_prose():
+    from lxml import html
+
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://securityboulevard.com/2026/12/editorial-table/"
+    summary = "<div><p>The editorial findings are shown below.</p><p>End of report.</p></div>"
+    body = (
+        '<article><div class="article-body"><p>The editorial findings are shown below.</p>'
+        '<table onclick="alert(1)"><thead><tr><th>Year</th></tr></thead>'
+        '<tbody><tr><td><a href="/reports/">2027</a></td></tr></tbody></table>'
+        '<p>End of report.</p></div></article>'
+    )
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        captured = html.fragment_fromstring(extract_article_html(body, url))
+        assert captured.xpath(".//th/text()") == ["Year"]
+        assert captured.xpath(".//td/a/@href") == ["https://securityboulevard.com/reports/"]
+        assert captured.xpath(".//table/@onclick") == []
+
+        for other_body, other_url in (
+            (body.replace("End of report.", "Different ending."), url),
+            (body + body, url),
+            (body, url.replace("securityboulevard.com", "example.org")),
+        ):
+            assert extract_article_html(other_body, other_url) == summary
+
+        complete = '<div><p>The editorial findings are shown below.</p><table><tr><td>2027</td></tr></table><p>End of report.</p></div>'
+        readability.return_value.summary.return_value = complete
+        assert extract_article_html(body, url) == complete

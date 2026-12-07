@@ -285,6 +285,18 @@ def extract_article_html(page: str, url: str) -> str:
         bodies = document.xpath(layout[1])
         if len(bodies) == 1:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            if location.netloc == "securityboulevard.com":
+                article_cells = cleaned.xpath(".//table//td")
+                summary_cells = summary_node.xpath(".//table//td")
+                outside_tables = ".//text()[not(ancestor::table)]"
+                if (
+                    len(article_cells) > len(summary_cells)
+                    and " ".join(" ".join(cleaned.xpath(outside_tables)).split())
+                    == " ".join(" ".join(summary_node.xpath(outside_tables)).split())
+                ):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
             # Cyble also uses short, unlinked lists inside its article body.
             list_item = "li" if location.netloc == "cyble.com" else "li[.//a[@href]]"
             item_xpath = f".//{list_item}"
