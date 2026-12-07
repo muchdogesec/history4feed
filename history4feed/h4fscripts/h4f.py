@@ -173,11 +173,29 @@ def list_item_text_counts(node):
 
 
 def extract_article_html(page: str, url: str) -> str:
+    location = urlsplit(url)
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.bleepingcomputer.com"
+        and re.fullmatch(r"/news/security/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//article//div[contains(concat(" ", normalize-space(@class), " "), " articleBody ")]'
+        )
+        if len(bodies) == 1:
+            ads = bodies[0].xpath(
+                './/div[contains(concat(" ", normalize-space(@class), " "), " fl_ad ")]'
+            )
+            for ad in ads:
+                ad.drop_tree()
+            if ads:
+                page = html.tostring(document, encoding="unicode")
+
     summary = ReadabilityDocument(page, url=url).summary()
     summary_node = html.fragment_fromstring(summary, create_parent=True)
     summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
-    location = urlsplit(url)
     if (
         location.scheme == "https"
         and location.netloc == "labs.cosmicbytez.ca"
