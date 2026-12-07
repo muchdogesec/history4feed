@@ -336,6 +336,23 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+            if location.netloc == "snyk.io":
+                article_words = " ".join(cleaned.xpath(".//text()")).split()
+                captured_words = " ".join(summary_node.xpath(".//text()")).split()
+                article_stream = iter(article_words)
+                # Readability can omit paragraphs and unlinked lists in Snyk's article body.
+                if (
+                    0 < len(captured_words) < len(article_words)
+                    and all(word in article_stream for word in captured_words)
+                    and {
+                        urljoin(url, value) for value in summary_node.xpath(".//a/@href | .//img/@src")
+                    } <= {
+                        urljoin(url, value) for value in cleaned.xpath(".//a/@href | .//img/@src")
+                    }
+                ):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
     if (
         location.scheme == "https"
         and location.netloc == "securityaffairs.com"

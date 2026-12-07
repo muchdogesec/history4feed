@@ -961,3 +961,20 @@ def test_cyberpress_preserves_editorial_blocks_only_for_a_matching_summary():
         unrelated = "<div><p>Unrelated material from a different article should remain on the generic parser path.</p></div>"
         readability.return_value.summary.return_value = unrelated
         assert extract_article_html(page, url) == unrelated
+
+
+def test_extract_article_html_recovers_snyk_editorial_content_without_losing_captured_text():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    intro = '<p>Read the <a href="/guide">configuration guide</a>.</p>'
+    ending = '<p>Review the deployment requirements.</p>'
+    omitted = '<ul><li>Check the platform prerequisites.</li></ul>'
+    summary = f"<div>{intro}{ending}</div>"
+    article = f'<div id="rich-text-article-example" class="txt-rich-long">{intro}{omitted}{ending}</div>'
+    url = "https://snyk.io/blog/integration-announcement/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert omitted in extract_article_html(article, url)
+        assert extract_article_html(article.replace("/guide", "/homepage"), url) == summary
+        assert extract_article_html(article.replace("deployment", "upgrade"), url) == summary
+        assert extract_article_html(article.replace(omitted, ""), url) == summary
