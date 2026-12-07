@@ -203,7 +203,7 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
-    linked_resource_layouts = {
+    article_list_layouts = {
         "snyk.io": (
             r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",
             '//*[contains(concat(" ", normalize-space(@class), " "), " txt-rich-long ")]'
@@ -222,16 +222,18 @@ def extract_article_html(page: str, url: str) -> str:
             '//article//*[contains(concat(" ", normalize-space(@class), " "), " article-body ")]',
         ),
     }
-    layout = linked_resource_layouts.get(location.netloc)
+    layout = article_list_layouts.get(location.netloc)
     if location.scheme == "https" and layout and re.fullmatch(layout[0], location.path):
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(layout[1])
         if len(bodies) == 1:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
-            linked_item_xpath = ".//li[.//a[@href]]"
-            article_items = {" ".join(item.text_content().split()) for item in cleaned.xpath(linked_item_xpath)}
-            summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(linked_item_xpath)}
-            body_text_xpath = ".//text()[not(ancestor::li[.//a[@href]])]"
+            # Cyble also uses short, unlinked lists inside its article body.
+            list_item = "li" if location.netloc == "cyble.com" else "li[.//a[@href]]"
+            item_xpath = f".//{list_item}"
+            article_items = {" ".join(item.text_content().split()) for item in cleaned.xpath(item_xpath)}
+            summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(item_xpath)}
+            body_text_xpath = f".//text()[not(ancestor::{list_item})]"
             if (
                 summary_items < article_items
                 and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
