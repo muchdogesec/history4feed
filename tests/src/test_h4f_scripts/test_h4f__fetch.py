@@ -627,6 +627,26 @@ def test_extract_article_html_recovers_ncsc_article_from_short_summary():
         assert extract_article_html(page, "https://other.example/news/test-article") == navigation
 
 
+def test_extract_article_html_preserves_missing_cosmicbytez_list_item():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = " ".join(["A paragraph of article text."] * 25)
+    summary = f"<article><p>{paragraph}</p><ul><li>First entry</li></ul></article>"
+    source = f"""
+        <main><article class="prose"><p>{paragraph}</p>
+        <ul><li>First entry</li><li><a href="/news/reference">Second entry</a></li></ul>
+        </article><aside><ul><li>Outside article</li></ul></aside></main>
+    """
+    url = "https://labs.cosmicbytez.ca/news/test-article"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        repaired = extract_article_html(source, url)
+        other_publisher = extract_article_html(source, "https://example.org/news/test-article")
+    assert 'href="https://labs.cosmicbytez.ca/news/reference"' in repaired
+    assert "Second entry" in repaired and "Outside article" not in repaired
+    assert other_publisher == summary
+
+
 def test_extract_article_html_preserves_cosmicbytez_table_in_long_article():
     from history4feed.h4fscripts.h4f import extract_article_html
 

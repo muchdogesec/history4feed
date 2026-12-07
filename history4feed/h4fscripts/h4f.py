@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC
 import time
@@ -164,6 +165,13 @@ def parse_feed_from_url(url):
     return parse_feed_from_content(data, url)
 
 
+def list_item_text_counts(node):
+    return Counter(
+        text for item in node.xpath(".//li")
+        if (text := " ".join(item.text_content().split()))
+    )
+
+
 def extract_article_html(page: str, url: str) -> str:
     summary = ReadabilityDocument(page, url=url).summary()
     summary_node = html.fragment_fromstring(summary, create_parent=True)
@@ -174,16 +182,19 @@ def extract_article_html(page: str, url: str) -> str:
         location.scheme == "https"
         and location.netloc == "labs.cosmicbytez.ca"
         and location.path.startswith(("/news/", "/security/"))
-        and not summary_node.xpath(".//table[.//td]")
     ):
         document = html.document_fromstring(page, base_url=url)
         articles = document.xpath(
             '//article[contains(concat(" ", normalize-space(@class), " "), " prose ")]'
         )
-        if len(articles) == 1 and articles[0].xpath(".//table[.//td]"):
-            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(articles[0])
-            cleaned.make_links_absolute(url, resolve_base_href=False)
-            return html.tostring(cleaned, encoding="unicode")
+        if len(articles) == 1:
+            article = articles[0]
+            missing_table = article.xpath(".//table[.//td]") and not summary_node.xpath(".//table[.//td]")
+            missing_items = list_item_text_counts(article) - list_item_text_counts(summary_node)
+            if missing_table or missing_items:
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
 
     if (
         location.scheme == "https"
