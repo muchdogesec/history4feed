@@ -937,6 +937,32 @@ def test_extract_article_html_restores_security_boulevard_table_with_matching_pr
         assert extract_article_html(body, url) == complete
 
 
+def test_extract_article_html_restores_ordered_security_boulevard_list():
+    from lxml import html
+
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://securityboulevard.com/2026/12/editorial-list/"
+    intro = "<p>The operations team published its assessment below.</p>"
+    conclusion = '<p>See the <a href="/report/">published report</a> for context.</p>'
+    editorial_list = "<ol><li>First recommendation.</li><li>Second recommendation.</li></ol>"
+    article = f'<article><div class="article-body">{intro}<h3>Recommendations</h3>{editorial_list}{conclusion}</div></article>'
+    summary = f"<div>{intro}{conclusion}</div>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        capture = html.fragment_fromstring(extract_article_html(article, url))
+        assert capture.xpath(".//li/text()") == ["First recommendation.", "Second recommendation."]
+        assert capture.xpath(".//p/a/@href") == ["https://securityboulevard.com/report/"]
+
+        for other_article, other_url in (
+            (article.replace("published its assessment", "updated its assessment"), url),
+            (article.replace('href="/report/"', 'href="/different/"'), url),
+            (article + article, url),
+            (article, url.replace("securityboulevard.com", "example.org")),
+        ):
+            assert extract_article_html(other_article, other_url) == summary
+
+
 def test_cyberpress_preserves_editorial_blocks_only_for_a_matching_summary():
     from history4feed.h4fscripts.h4f import extract_article_html
 
