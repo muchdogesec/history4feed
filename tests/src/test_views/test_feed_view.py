@@ -140,7 +140,10 @@ def test_new_create_job(use_search_index, include_remote_blogs, use_feed_url_onl
         result = FeedView().new_create_job(request)
         assert result.feed.title == request.data["title"]
         assert result.feed.description == request.data["description"]
-        mock_new_job.assert_called_once_with(result.feed, include_remote_blogs, use_feed_url_only=use_feed_url_only)
+        mock_new_job.assert_called_once_with(
+            result.feed, include_remote_blogs, use_feed_url_only=use_feed_url_only,
+            initial_index=True,
+        )
         if use_search_index:
             mock_search_index_serializer.assert_called_once_with(data=request.data)
             assert result.feed.feed_type == FeedType.SEARCH_INDEX

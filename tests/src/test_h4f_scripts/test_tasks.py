@@ -416,6 +416,85 @@ def test_retrieve_posts_from_links(feed_type):
 
 
 @pytest.mark.django_db
+def test_first_index_persists_all_posts_before_bounded_dispatch(feed_posts):
+    feed, posts = feed_posts
+    job = Job.objects.create(
+        feed=feed,
+        state=models.JobState.RUNNING,
+        dispatch_after=dt.now(UTC),
+        extra_data={"initial_index": True, "worker_queue": "backfill"},
+    )
+    sources = ["https://archive.example.org/rss", feed.url]
+    with (
+        patch(
+            "history4feed.h4fscripts.task_helper.retrieve_posts_from_url",
+            side_effect=[({}, posts[:1], None), ({}, posts[1:], None)],
+        ) as retrieve,
+        patch("history4feed.h4fscripts.task_helper.celery.chord") as chord,
+        patch.object(retrieve_posts_from_links, "replace") as replace,
+    ):
+        retrieve_posts_from_links.run(sources, job.id)
+
+    assert [call.args[0] for call in retrieve.call_args_list] == sources
+    assert set(FulltextJob.objects.filter(job=job).values_list("post_id", flat=True)) == {
+        post.pk for post in posts
+    }
+    job.refresh_from_db()
+    assert job.extra_data["fulltext_ready"] is True
+    chord.assert_not_called()
+    dispatch = replace.call_args.args[0]
+    assert dispatch.task == resume_fulltext_retrieval.name
+    assert dispatch.args == (job.id,)
+    assert dispatch.options["queue"] == "backfill"
+
+
+@pytest.mark.django_db
+def test_first_index_dispatches_a_complete_manifest_in_bounded_turns(feed):
+    from history4feed.h4fscripts.task_helper import collect_and_schedule_removal
+
+    job = Job.objects.create(
+        feed=feed, state=models.JobState.RUNNING, dispatch_after=dt.now(UTC),
+        extra_data={
+            "initial_index": True, "fulltext_ready": True,
+            "worker_queue": "backfill", "use_scrapfly_asp": False,
+        },
+    )
+    for index in range(33):
+        url = f"https://example.net/body/{index}"
+        post = Post.objects.create(feed=feed, title=str(index), link=url, pubdate=dt.now(UTC))
+        FulltextJob.objects.create(job=job, post=post, link=url)
+
+    with patch(
+        "history4feed.h4fscripts.task_helper.h4f.get_full_text",
+        return_value=("<p>Publisher article body</p>", "text/html"),
+    ) as fetch:
+        for generation, expected_count in enumerate([16, 16, 1]):
+            with patch.object(resume_fulltext_retrieval, "replace") as replace:
+                resume_fulltext_retrieval.run(job.id, generation)
+                resume_fulltext_retrieval.run(job.id, generation)
+            replace.assert_called_once()
+            workflow = replace.call_args.args[0]
+            body_tasks = workflow.tasks[:-1]
+            assert len(body_tasks) == expected_count
+            assert workflow.tasks[-1].task == resume_fulltext_retrieval.name
+            assert workflow.tasks[-1].args == (job.id, generation + 1)
+            assert all(unit.options["queue"] == "backfill" for unit in workflow.tasks)
+            for unit in body_tasks:
+                unit.apply(throw=True)
+        assert fetch.call_count == 33
+
+    assert job.fulltext_jobs.filter(status=FullTextState.RETRIEVED).count() == 33
+    with patch.object(resume_fulltext_retrieval, "replace") as replace:
+        resume_fulltext_retrieval.run(job.id, 3)
+        resume_fulltext_retrieval.run(job.id, 3)
+    replace.assert_called_once()
+    assert replace.call_args.args[0].task == collect_and_schedule_removal.name
+    replace.call_args.args[0].apply(throw=True)
+    job.refresh_from_db()
+    assert job.state == models.JobState.SUCCESS
+
+
+@pytest.mark.django_db
 def test_create_fulltexts_task_chain(feed_posts):
     feed, posts = feed_posts
     job_obj = models.Job.objects.create(
@@ -1003,6 +1082,37 @@ def test_recovery_republishes_committed_fulltext_manifest(
     assert [task.args for task in chain.tasks] == [(interrupted.pk,), (job.id,)]
     finished.refresh_from_db()
     assert finished.status == FullTextState.RETRIEVED
+
+
+@pytest.mark.django_db
+def test_initial_index_recovery_keeps_unclaimed_rows_after_worker_losses(
+    feed_posts, django_capture_on_commit_callbacks,
+):
+    from datetime import timedelta
+
+    feed, posts = feed_posts
+    expired = dt.now(UTC) - timedelta(seconds=1)
+    job = Job.objects.create(
+        feed=feed, state=models.JobState.RUNNING, dispatch_after=expired,
+        extra_data={
+            "initial_index": True, "fulltext_ready": True,
+            "fulltext_recovery_attempts": 2, "worker_queue": "backfill",
+            "initial_index_generation": 5,
+        },
+    )
+    waiting = FulltextJob.objects.create(job=job, post=posts[0])
+    abandoned = FulltextJob.objects.create(
+        job=job, post=posts[1], worker_task_id="lost", worker_deadline=expired,
+    )
+    with patch.object(resume_fulltext_retrieval, "apply_async") as publish:
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_running_retrieval_jobs.run()
+        publish.assert_called_once_with((str(job.id), 5), queue="backfill")
+
+    waiting.refresh_from_db()
+    abandoned.refresh_from_db()
+    assert waiting.status == FullTextState.RETRIEVING
+    assert abandoned.status == FullTextState.TIMED_OUT
 
 
 @pytest.mark.django_db
