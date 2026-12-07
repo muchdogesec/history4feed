@@ -874,3 +874,32 @@ def test_extract_article_html_recovers_truncated_brandefense_body():
         assert extract_article_html(page.replace("Section 0", "Different article"), url) == summary
         assert extract_article_html(page.replace(restored, ""), url) == summary
         assert extract_article_html(page, url.replace("/security-news/", "/other/")) == summary
+
+
+def test_extract_article_html_removes_bleeping_computer_article_ads_before_readability():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://www.bleepingcomputer.com/news/security/example-article/"
+    article = (
+        '<article><div class="articleBody"><h2>Editorial section</h2>'
+        '<div class="fl_ad"><h2>Advertisement heading</h2><p>Advertisement text</p></div>'
+        'Text following the advertisement.<p>More reporting.</p></div></article>'
+    )
+    page = '<div class="fl_ad">Outside article</div>' + article
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<div>Article summary.</div>"
+        extract_article_html(page, url)
+        cleaned = readability.call_args.args[0]
+        assert "Advertisement heading" not in cleaned
+        assert "Advertisement text" not in cleaned
+        assert "Editorial section" in cleaned
+        assert "Text following the advertisement." in cleaned
+        assert "Outside article" in cleaned
+
+        for other_page, other_url in (
+            (page, url.replace("www.bleepingcomputer.com", "example.com")),
+            (page, url.replace("/security/", "/technology/")),
+            (article + article, url),
+        ):
+            extract_article_html(other_page, other_url)
+            assert readability.call_args.args[0] == other_page
