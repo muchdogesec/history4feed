@@ -506,6 +506,12 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
         except ConnectionError as e:
             logger.error(e, exc_info=True)
             error = e
+            if (
+                live_discovery
+                and isinstance(e.__cause__, exceptions.HTTPFetchError)
+                and e.__cause__.status_code in {401, 403, 404, 410}
+            ):
+                break
             logger.info(
                 f"job with url {url} ran into an issue {e}, backing off for {back_off_seconds} seconds"
             )

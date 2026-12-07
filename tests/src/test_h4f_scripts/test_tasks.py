@@ -615,6 +615,28 @@ def test_scheduled_discovery_has_one_bounded_retry(
     mock_fetch.assert_called_with(url, **fetch_options)
 
 
+@pytest.mark.parametrize(("status", "attempts"), [(401, 1), (403, 1), (404, 1), (410, 1), (429, 2), (503, 2)])
+@patch("history4feed.h4fscripts.task_helper.time.sleep")
+@patch("history4feed.h4fscripts.h4f.requests.Session.get")
+def test_scheduled_discovery_retries_only_transient_http_failures(
+    mock_get, mock_sleep, dummy_feed, dummy_job, settings, status, attempts,
+):
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS, "REQUEST_RETRY_COUNT": 5, "SCRAPFLY_APIKEY": "",
+    }
+    dummy_job.extra_data = {"use_feed_url_only": True}
+    mock_get.return_value.ok = False
+    mock_get.return_value.status_code = status
+
+    parsed, posts, error = retrieve_posts_from_url("https://example.test/rss", dummy_feed, dummy_job)
+
+    assert parsed == {} and posts == []
+    assert isinstance(error, ConnectionError)
+    assert error.__cause__.status_code == status
+    assert mock_get.call_count == attempts
+    assert mock_sleep.call_count == attempts - 1
+
+
 @patch("history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries")
 @patch("history4feed.h4fscripts.task_helper.add_post_to_db")
 @patch("time.sleep")

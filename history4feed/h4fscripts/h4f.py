@@ -19,6 +19,7 @@ from .xml_utils import getAtomLink, getFirstChildByTag, getFirstElementByTag, ge
 from .yeswehack import fetch_canonical_article, fetch_legacy_article, preserve_canonical_article
 from .exceptions import (
     history4feedException,
+    HTTPFetchError,
     UnknownFeedtypeException,
     FetchRedirect,
     ScrapflyError,
@@ -110,9 +111,7 @@ def fetch_page(
     resp: requests.Response = session.get(url, headers=headers, **request_options)
     content = resp.content
     if not resp.ok:
-        raise history4feedException(
-            f"GET Request failed for `{url}`, status: {resp.status_code}, reason: {resp.reason}"
-        )
+        raise HTTPFetchError(url, resp.status_code, resp.reason)
 
     # some times, wayback returns br encoding, try decompressing
     try:
