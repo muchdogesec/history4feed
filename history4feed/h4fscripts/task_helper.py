@@ -59,7 +59,8 @@ def backfill_queue(extra_data):
 
 @transaction.atomic()
 def new_job(
-    feed: models.Feed, include_remote_blogs, use_feed_url_only, force_full_fetch=True
+    feed: models.Feed, include_remote_blogs, use_feed_url_only, force_full_fetch=True,
+    *, initial_index=False,
 ):
     earliest_item_requested = feed.latest_item_pubdate
     if feed.feed_type == models.FeedType.SEARCH_INDEX:
@@ -73,6 +74,8 @@ def new_job(
         "use_feed_url_only": use_feed_url_only,
         "use_scrapfly_asp": feed.use_scrapfly_asp,
     }
+    if initial_index:
+        extra_data["initial_index"] = True
     backfill_queue(extra_data)
     job_obj = models.Job.objects.create(
         feed=feed,
@@ -171,35 +174,47 @@ def recover_running_retrieval_jobs():
                 continue
 
             unfinished = job.fulltext_jobs.filter(status=models.FullTextState.RETRIEVING)
+            recoverable = unfinished
+            if job.extra_data.get("initial_index"):
+                # Waiting behind another job does not consume worker-loss attempts.
+                recoverable = unfinished.filter(worker_deadline__lte=now)
             attempts = job.extra_data.get("fulltext_recovery_attempts", 0)
-            has_unfinished = unfinished.exists()
-            if has_unfinished and attempts >= MAX_FULLTEXT_RECOVERY_ATTEMPTS:
-                unfinished.update(
+            has_recoverable = recoverable.exists()
+            if has_recoverable and attempts >= MAX_FULLTEXT_RECOVERY_ATTEMPTS:
+                recoverable.update(
                     status=models.FullTextState.TIMED_OUT,
                     error_str="article retrieval repeatedly lost worker progress",
                     worker_task_id=None,
                     worker_deadline=None,
                 )
-            elif has_unfinished:
+            elif has_recoverable:
                 job.extra_data["fulltext_recovery_attempts"] = attempts + 1
 
             job.dispatch_after = now + fulltext_recovery_delay()
             job.save(update_fields=["dispatch_after", "extra_data"])
+            resume_args = (str(job.id),)
+            if generation := job.extra_data.get("initial_index_generation"):
+                resume_args = (*resume_args, generation)
             transaction.on_commit(
-                partial(
-                    resume_fulltext_retrieval.apply_async,
-                    (str(job.id),),
-                    queue=job.extra_data.get("worker_queue"),
-                ),
+                lambda args=resume_args, queue=job.extra_data.get("worker_queue"):
+                    resume_fulltext_retrieval.apply_async(args, queue=queue),
                 robust=True,
             )
 
 
 @shared_task(bind=True)
-def resume_fulltext_retrieval(self, job_id):
-    job = models.Job.objects.get(pk=job_id)
-    if job.state != models.JobState.RUNNING or not job.extra_data.get("fulltext_ready"):
-        return
+def resume_fulltext_retrieval(self, job_id, generation=0):
+    with transaction.atomic():
+        job = models.Job.objects.select_for_update().get(pk=job_id)
+        if job.state != models.JobState.RUNNING or not job.extra_data.get("fulltext_ready"):
+            return
+        if job.extra_data.get("initial_index"):
+            if generation != job.extra_data.get("initial_index_generation", 0):
+                return
+            generation += 1
+            job.extra_data["initial_index_generation"] = generation
+            job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
+            job.save(update_fields=["extra_data", "dispatch_after"])
 
     queue = job.extra_data.get("worker_queue")
     unfinished = job.fulltext_jobs.filter(status=models.FullTextState.RETRIEVING)
@@ -213,7 +228,8 @@ def resume_fulltext_retrieval(self, job_id):
         return
 
     tasks = [retrieve_full_text.si(pk).set(queue=queue) for pk in ids]
-    tasks.append(resume_fulltext_retrieval.si(job_id).set(queue=queue))
+    resume_args = (job_id, generation) if generation else (job_id,)
+    tasks.append(resume_fulltext_retrieval.si(*resume_args).set(queue=queue))
     workflow = celery.chain(tasks)
     workflow.stamp(job_id=str(job_id))
     return self.replace(workflow)
@@ -319,6 +335,7 @@ def retrieve_posts_from_links(self, urls, job_id):
         job.dispatch_after = datetime.now(UTC) + DISCOVERY_RECOVERY_DELAY
         job.save(update_fields=["dispatch_after"])
     feed = job.feed
+    bounded_initial_index = job.extra_data.get("initial_index") and job.dispatch_after is not None
     chains = []
     parsed_feed = {}
     job.extra_data["feed_urls"] = [
@@ -349,9 +366,15 @@ def retrieve_posts_from_links(self, urls, job_id):
             continue
         feed_url_data["posts_added"] = len(posts)
         job.save(update_fields=["extra_data"])
-        full_text_chain = create_fulltexts_task_chain(job_id, posts, queue=queue)
-        full_text_chain.stamp(job_id=str(job_id))
-        chains.append(full_text_chain)
+        if bounded_initial_index:
+            models.FulltextJob.objects.bulk_create([
+                models.FulltextJob(job_id=job_id, post_id=post.id, link=post.link)
+                for post in posts
+            ], batch_size=FULLTEXT_RECOVERY_BATCH_SIZE)
+        else:
+            full_text_chain = create_fulltexts_task_chain(job_id, posts, queue=queue)
+            full_text_chain.stamp(job_id=str(job_id))
+            chains.append(full_text_chain)
 
     if parsed_feed:
         feed.set_description(parsed_feed["description"])
@@ -365,6 +388,10 @@ def retrieve_posts_from_links(self, urls, job_id):
         job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
         job.save(update_fields=["extra_data", "dispatch_after"])
 
+    if bounded_initial_index:
+        dispatch = resume_fulltext_retrieval.si(job_id).set(queue=queue)
+        dispatch.stamp(job_id=str(job_id))
+        return self.replace(dispatch)
     if chains:
         return self.replace(celery.chord(chains, callback))
     return self.replace(callback)

@@ -395,6 +395,7 @@ class FeedView(viewsets.ModelViewSet):
             feed_obj,
             s.validated_data["include_remote_blogs"],
             use_feed_url_only=s.validated_data["use_feed_url_only"],
+            initial_index=True,
         )
         return job_obj
 
