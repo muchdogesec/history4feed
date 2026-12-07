@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 
 import requests
 from lxml import html
+from lxml_html_clean import Cleaner
 from urllib3.exceptions import HTTPError
 
 
@@ -81,3 +82,15 @@ def fetch_legacy_article(link):
     if document.xpath("//head/link[@rel='canonical']/@href") != [target]:
         return None
     return body, "text/html", target
+
+
+def preserve_canonical_article(page, url):
+    document = html.document_fromstring(page, base_url=url)
+    bodies = document.xpath("//main//article[not(ancestor::article)]")
+    if len(bodies) != 1:
+        return None
+    article = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+    if len(article.text_content().split()) < 60:
+        return None
+    article.make_links_absolute(url, resolve_base_href=False)
+    return html.tostring(article, encoding="unicode")

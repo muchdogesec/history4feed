@@ -372,6 +372,35 @@ def test_get_full_text_uses_resolved_article_url_for_parsing():
         extract.assert_called_once_with("<article>Article</article>", canonical)
 
 
+def test_get_full_text_keeps_complete_resolved_yeswehack_article():
+    link = "https://www.yeswehack.com/en/blog/unique-article"
+    canonical = "https://www.yeswehack.com/news/unique-article"
+    paragraph = " ".join(["Publisher article body."] * 25)
+    page = f"""
+        <main><article>
+          <h2>Article title</h2><p>{paragraph}</p>
+          <ol><li>First list entry</li></ol>
+          <table><tr><td>Article table value</td></tr></table>
+          <p><a href="/news/related">Related source</a></p>
+          <script>window.untrusted = true;</script>
+        </article><aside>Unrelated page furniture</aside></main>
+    """
+    with patch(
+        "history4feed.h4fscripts.h4f.fetch_legacy_article",
+        return_value=(page.encode(), "text/html", canonical),
+    ), patch("history4feed.h4fscripts.h4f.extract_article_html") as generic_extract:
+        markup, content_type = get_full_text(link, use_scrapfly_asp=False)
+
+    assert content_type == "text/html"
+    assert paragraph in markup
+    assert "<li>First list entry</li>" in markup
+    assert "<td>Article table value</td>" in markup
+    assert 'href="https://www.yeswehack.com/news/related"' in markup
+    assert "window.untrusted" not in markup
+    assert "Unrelated page furniture" not in markup
+    generic_extract.assert_not_called()
+
+
 @patch(
     "history4feed.h4fscripts.h4f.fetch_page_with_retries",
     side_effect=Exception("failure"),

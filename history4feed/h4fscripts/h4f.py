@@ -15,7 +15,7 @@ import brotli
 from types import SimpleNamespace
 from . import logger
 from .xml_utils import getAtomLink, getFirstChildByTag, getFirstElementByTag, getText
-from .yeswehack import fetch_legacy_article
+from .yeswehack import fetch_legacy_article, preserve_canonical_article
 from .exceptions import (
     history4feedException,
     UnknownFeedtypeException,
@@ -377,9 +377,14 @@ def extract_article_html(page: str, url: str) -> str:
 
 def get_full_text(link, use_scrapfly_asp):
     try:
-        page, content_type, url = fetch_legacy_article(link) or fetch_page_with_retries(
-            link, use_scrapfly_asp=use_scrapfly_asp,
-        )
+        resolved = fetch_legacy_article(link)
+        if resolved is None:
+            page, content_type, url = fetch_page_with_retries(link, use_scrapfly_asp=use_scrapfly_asp)
+        else:
+            page, content_type, url = resolved
+            article = preserve_canonical_article(page, url)
+            if article is not None:
+                return article, content_type
         return extract_article_html(page.decode(), url), content_type
     except SoftTimeLimitExceeded:
         raise
