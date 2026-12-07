@@ -259,6 +259,32 @@ def extract_article_html(page: str, url: str) -> str:
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        location.scheme == "https"
+        and location.netloc == "cyberpress.org"
+        and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//*[contains(concat(" ", normalize-space(@class), " "), " td-post-content ")]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            paragraphs = {
+                " ".join(paragraph.text_content().split())
+                for paragraph in summary_node.xpath(".//p")
+                if len(paragraph.text_content().split()) >= 12
+            }
+            article_paragraphs = {
+                " ".join(paragraph.text_content().split()) for paragraph in cleaned.xpath(".//p")
+            }
+            structure = ".//h2|.//h3|.//h4|.//h5|.//h6|.//figcaption"
+            article_blocks = Counter(" ".join(node.text_content().split()) for node in cleaned.xpath(structure))
+            summary_blocks = Counter(" ".join(node.text_content().split()) for node in summary_node.xpath(structure))
+            if len(paragraphs) >= 3 and paragraphs <= article_paragraphs and article_blocks - summary_blocks:
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     article_list_layouts = {
         "snyk.io": (
             r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",

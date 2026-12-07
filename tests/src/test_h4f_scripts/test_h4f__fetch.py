@@ -935,3 +935,29 @@ def test_extract_article_html_restores_security_boulevard_table_with_matching_pr
         complete = '<div><p>The editorial findings are shown below.</p><table><tr><td>2027</td></tr></table><p>End of report.</p></div>'
         readability.return_value.summary.return_value = complete
         assert extract_article_html(body, url) == complete
+
+
+def test_cyberpress_preserves_editorial_blocks_only_for_a_matching_summary():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraphs = "".join(
+        f"<p>Paragraph {index} provides enough relevant editorial text to identify the article body.</p>"
+        for index in range(3)
+    )
+    structure = "<h4>Affected releases and remediation</h4><figcaption>Release notes</figcaption>"
+    page = (
+        '<html><body><aside>Site navigation</aside>'
+        f'<div class="td-post-content">{paragraphs}{structure}</div></body></html>'
+    )
+    summary = f"<div>{paragraphs}</div>"
+    url = "https://cyberpress.org/sample-advisory/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        captured = extract_article_html(page, url)
+        assert structure in captured
+        assert "Site navigation" not in captured
+        assert extract_article_html(page, "https://example.org/sample-advisory/") == summary
+
+        unrelated = "<div><p>Unrelated material from a different article should remain on the generic parser path.</p></div>"
+        readability.return_value.summary.return_value = unrelated
+        assert extract_article_html(page, url) == unrelated
