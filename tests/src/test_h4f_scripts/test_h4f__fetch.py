@@ -978,3 +978,23 @@ def test_extract_article_html_recovers_snyk_editorial_content_without_losing_cap
         assert extract_article_html(article.replace("/guide", "/homepage"), url) == summary
         assert extract_article_html(article.replace("deployment", "upgrade"), url) == summary
         assert extract_article_html(article.replace(omitted, ""), url) == summary
+
+
+def test_extract_article_html_recovers_zdnet_editorial_content_from_single_article():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    intro = '<p>Read the <a href="/guide">configuration guide</a>.</p>'
+    ending = '<p>Review the deployment requirements.</p>'
+    omitted = '<ul><li>Check the platform prerequisites.</li></ul>'
+    control = '<span class="zd-best-list-precap__expand-toggle-text">Expand Pros &amp; Cons</span>'
+    summary = f"<div>{intro}{control}{ending}</div>"
+    body = f'<div class="entry-content">{intro}{omitted}{ending}</div>'
+    page = f"<article>{body}</article>"
+    url = "https://www.zdnet.com/article/example-device-review/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert omitted in extract_article_html(page, url)
+        assert extract_article_html(page + page, url) == summary
+        assert extract_article_html(page.replace("deployment", "upgrade"), url) == summary
+        assert extract_article_html(page.replace("/guide", "/homepage"), url) == summary
+        assert extract_article_html(page, url.replace("/article/", "/other/")) == summary

@@ -286,6 +286,10 @@ def extract_article_html(page: str, url: str) -> str:
                 return html.tostring(cleaned, encoding="unicode")
 
     article_list_layouts = {
+        "www.zdnet.com": (
+            r"/article/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//article//*[contains(concat(" ", normalize-space(@class), " "), " entry-content ")]',
+        ),
         "snyk.io": (
             r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",
             '//*[contains(concat(" ", normalize-space(@class), " "), " txt-rich-long ")]'
@@ -329,18 +333,33 @@ def extract_article_html(page: str, url: str) -> str:
             summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(item_xpath)}
             body_text_xpath = f".//text()[not(ancestor::{list_item})]"
             if (
-                summary_items < article_items
+                location.netloc != "www.zdnet.com"
+                and summary_items < article_items
                 and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
                 == " ".join(" ".join(summary_node.xpath(body_text_xpath)).split())
             ):
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
-            if location.netloc == "snyk.io":
+            if location.netloc == "www.zdnet.com":
+                # Readability can leave a toggle label after removing its button.
+                controls = {
+                    "zd-best-list-precap__expand-toggle",
+                    "zd-best-list-precap__expand-toggle-text",
+                    "zd-best-list-precap__show-more",
+                }
+                for node in summary_node.xpath(".//button[@class] | .//span[@class]"):
+                    if controls.intersection(node.classes):
+                        node.drop_tree()
+                for document in (summary_node, cleaned):
+                    for node in document.xpath(".//noscript | .//nav | .//footer"):
+                        node.drop_tree()
+
+            if location.netloc in {"snyk.io", "www.zdnet.com"}:
                 article_words = " ".join(cleaned.xpath(".//text()")).split()
                 captured_words = " ".join(summary_node.xpath(".//text()")).split()
                 article_stream = iter(article_words)
-                # Readability can omit paragraphs and unlinked lists in Snyk's article body.
+                # Require the fuller publisher body to preserve captured words in order.
                 if (
                     0 < len(captured_words) < len(article_words)
                     and all(word in article_stream for word in captured_words)
