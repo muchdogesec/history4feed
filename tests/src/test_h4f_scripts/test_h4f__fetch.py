@@ -723,3 +723,25 @@ def test_extract_article_html_preserves_snyk_article_resource_links():
         assert extract_article_html(page.replace("its configuration", "another topic"), url) == summary
         assert extract_article_html(page.replace("rich-text-article-", "rich-text-sidebar-"), url) == summary
         assert extract_article_html(page, url.replace("/blog/", "/resources/")) == summary
+
+
+def test_extract_article_html_preserves_unlinked_cyble_article_lists():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "<p>The article describes the service and its deployment options.</p>"
+    summary = f"<div>{paragraph}<ul><li>Starter</li></ul></div>"
+    article = (
+        f'<article class="cbp-article">{paragraph}'
+        "<ul><li>Starter</li><li>Standard</li></ul></article>"
+    )
+    page = f"<main><aside>Related products</aside>{article}</main>"
+    url = "https://cyble.com/blog/service-announcement/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        capture = extract_article_html(page, url)
+        assert "<li>Standard</li>" in capture
+        assert "Related products" not in capture
+        assert extract_article_html(article + article, url) == summary
+        assert extract_article_html(page.replace("Starter", "Premium"), url) == summary
+        assert extract_article_html(page.replace("deployment options", "supported integrations"), url) == summary
+        assert extract_article_html(page, url.replace("cyble.com", "example.org")) == summary
