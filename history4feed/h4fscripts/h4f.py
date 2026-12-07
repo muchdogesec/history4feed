@@ -203,6 +203,33 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        location.scheme == "https"
+        and location.netloc == "brandefense.io"
+        and re.fullmatch(r"/security-news/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//main[contains(concat(" ", normalize-space(@class), " "), " bd-blogkit ")]'
+            '//article/*[contains(concat(" ", normalize-space(@class), " "), " kb-native-body ")]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            body_words = len(" ".join(cleaned.xpath(".//text()")).split())
+            summary_body_words = len(" ".join(summary_node.xpath(".//text()")).split())
+            if body_words >= max(summary_body_words + 100, summary_body_words * 1.15):
+                def substantial_paragraphs(element):
+                    paragraphs = (
+                        re.findall(r"\w+", paragraph.text_content().casefold())
+                        for paragraph in element.xpath(".//p")
+                    )
+                    return {" ".join(words) for words in paragraphs if len(words) >= 12}
+
+                summary_paragraphs = substantial_paragraphs(summary_node)
+                if len(summary_paragraphs) >= 3 and summary_paragraphs < substantial_paragraphs(cleaned):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
     article_list_layouts = {
         "snyk.io": (
             r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",
