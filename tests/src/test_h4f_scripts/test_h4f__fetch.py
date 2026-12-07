@@ -357,6 +357,21 @@ def test_get_full_text_success(mock_summary, mock_fetch, mock_readability, dummy
     mock_summary.assert_called_once()
 
 
+def test_get_full_text_uses_resolved_article_url_for_parsing():
+    link = "https://www.yeswehack.com/en/blog/unique-article"
+    canonical = "https://www.yeswehack.com/news/unique-article"
+    with patch(
+        "history4feed.h4fscripts.h4f.fetch_legacy_article",
+        return_value=(b"<article>Article</article>", "text/html", canonical),
+    ) as resolve, patch("history4feed.h4fscripts.h4f.fetch_page_with_retries") as fetch, patch(
+        "history4feed.h4fscripts.h4f.extract_article_html", return_value="parsed"
+    ) as extract:
+        assert get_full_text(link, use_scrapfly_asp=False) == ("parsed", "text/html")
+        resolve.assert_called_once_with(link)
+        fetch.assert_not_called()
+        extract.assert_called_once_with("<article>Article</article>", canonical)
+
+
 @patch(
     "history4feed.h4fscripts.h4f.fetch_page_with_retries",
     side_effect=Exception("failure"),
