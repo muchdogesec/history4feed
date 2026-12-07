@@ -204,6 +204,11 @@ def extract_article_html(page: str, url: str) -> str:
                 return html.tostring(cleaned, encoding="unicode")
 
     linked_resource_layouts = {
+        "snyk.io": (
+            r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//*[contains(concat(" ", normalize-space(@class), " "), " txt-rich-long ")]'
+            '[starts-with(@id, "rich-text-article-")]',
+        ),
         "www.cisa.gov": (
             r"/resources-tools/resources/[a-z0-9]+(?:-[a-z0-9]+)+/?",
             '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]',

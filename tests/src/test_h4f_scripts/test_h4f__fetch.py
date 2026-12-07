@@ -700,3 +700,26 @@ def test_extract_article_html_preserves_security_boulevard_linked_references():
         assert extract_article_html(page + page, url) == summary
         assert extract_article_html(page.replace("the advisory", "a different document"), url) == summary
         assert extract_article_html(page, url.replace("/2026/12/", "/feed/")) == summary
+
+
+def test_extract_article_html_preserves_snyk_article_resource_links():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "<p>The article describes the new integration and its configuration.</p>"
+    summary = f"<div>{paragraph}<h2>Resources</h2></div>"
+    links = '<ul><li><p><a href="/docs">Integration guide</a></p></li></ul>'
+    article = (
+        '<div id="rich-text-article-example" class="txt-rich-long">'
+        f"{paragraph}<h2>Resources</h2>{links}</div>"
+    )
+    page = f"<main><aside>Related stories</aside>{article}</main>"
+    url = "https://snyk.io/blog/integration-announcement/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        captured = extract_article_html(page, url)
+        assert 'href="https://snyk.io/docs"' in captured
+        assert "Related stories" not in captured
+        assert extract_article_html(article + article, url) == summary
+        assert extract_article_html(page.replace("its configuration", "another topic"), url) == summary
+        assert extract_article_html(page.replace("rich-text-article-", "rich-text-sidebar-"), url) == summary
+        assert extract_article_html(page, url.replace("/blog/", "/resources/")) == summary
