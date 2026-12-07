@@ -745,3 +745,30 @@ def test_extract_article_html_preserves_unlinked_cyble_article_lists():
         assert extract_article_html(page.replace("Starter", "Premium"), url) == summary
         assert extract_article_html(page.replace("deployment options", "supported integrations"), url) == summary
         assert extract_article_html(page, url.replace("cyble.com", "example.org")) == summary
+
+
+def test_extract_article_html_recovers_truncated_brandefense_body():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    matching = "".join(
+        f"<p>Section {number} describes how the team studied the impact on its operations.</p>"
+        for number in range(3)
+    )
+    restored = "".join(
+        f"<p>Finding {number} adds detailed evidence about service restoration milestones and recovery progress.</p>"
+        for number in range(10)
+    )
+    summary = f"<div>{matching}</div>"
+    body = f'<div class="kb-native-body">{matching}{restored}<a href="/source/">Source</a></div>'
+    page = f'<main class="bd-blogkit"><article><aside>Publisher sidebar</aside>{body}</article></main>'
+    url = "https://brandefense.io/security-news/example-report/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        captured = extract_article_html(page, url)
+        assert "Finding 9" in captured
+        assert 'href="https://brandefense.io/source/"' in captured
+        assert "Publisher sidebar" not in captured
+        assert extract_article_html(page.replace(body, body + body), url) == summary
+        assert extract_article_html(page.replace("Section 0", "Different article"), url) == summary
+        assert extract_article_html(page.replace(restored, ""), url) == summary
+        assert extract_article_html(page, url.replace("/security-news/", "/other/")) == summary
