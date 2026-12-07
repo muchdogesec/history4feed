@@ -355,7 +355,10 @@ def extract_article_html(page: str, url: str) -> str:
                     for node in document.xpath(".//noscript | .//nav | .//footer"):
                         node.drop_tree()
 
-            if location.netloc in {"snyk.io", "www.zdnet.com"}:
+            if location.netloc in {"snyk.io", "www.zdnet.com"} or (
+                location.netloc == "securityboulevard.com"
+                and list_item_text_counts(cleaned) > list_item_text_counts(summary_node)
+            ):
                 article_words = " ".join(cleaned.xpath(".//text()")).split()
                 captured_words = " ".join(summary_node.xpath(".//text()")).split()
                 article_stream = iter(article_words)
