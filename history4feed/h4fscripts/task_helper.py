@@ -1,4 +1,5 @@
 import time
+from uuid import uuid4
 from functools import partial
 from celery import shared_task, Task as CeleryTask
 import celery
@@ -75,6 +76,8 @@ def new_job(
         "use_feed_url_only": use_feed_url_only,
         "use_scrapfly_asp": feed.use_scrapfly_asp,
     }
+    if settings.RESTARTABLE_DISCOVERY:
+        extra_data["restartable_discovery"] = True
     if initial_index:
         extra_data["initial_index"] = True
     backfill_queue(extra_data)
@@ -147,7 +150,7 @@ def recover_pending_retrieval_jobs():
         for job in jobs:
             job.dispatch_after = now + PUBLISH_RETRY_DELAY
             job.save(update_fields=["dispatch_after"])
-            transaction.on_commit(partial(publish_retrieval, job), robust=True)
+            transaction.on_commit(lambda job=job: publish_retrieval(job), robust=True)
 
 
 def fulltext_recovery_delay():
@@ -168,6 +171,12 @@ def recover_running_retrieval_jobs():
         )
         for job in jobs:
             if not job.extra_data.get("fulltext_ready"):
+                if job.extra_data.get("restartable_discovery"):
+                    attempts = job.extra_data.get("discovery_recovery_attempts", 0)
+                    if attempts < MAX_FULLTEXT_RECOVERY_ATTEMPTS:
+                        job.extra_data["discovery_recovery_attempts"] = attempts + 1
+                        requeue_discovery(job, now)
+                        continue
                 job.info = "retrieval worker lost before article discovery completed"
                 job.save(update_fields=["info"])
                 job.update_state(models.JobState.FAILED)
@@ -180,7 +189,9 @@ def recover_running_retrieval_jobs():
                 # Waiting behind another job does not consume worker-loss attempts.
                 recoverable = unfinished.filter(worker_deadline__lte=now)
             attempts = job.extra_data.get("fulltext_recovery_attempts", 0)
-            has_recoverable = recoverable.exists()
+            has_recoverable = (
+                not job.extra_data.get("resume_after_worker_stop") and recoverable.exists()
+            )
             if has_recoverable and attempts >= MAX_FULLTEXT_RECOVERY_ATTEMPTS:
                 recoverable.update(
                     status=models.FullTextState.TIMED_OUT,
@@ -201,6 +212,14 @@ def recover_running_retrieval_jobs():
                     resume_fulltext_retrieval.apply_async((job_id,), **options),
                 robust=True,
             )
+
+
+def requeue_discovery(job, now):
+    """Requeue discovery with the same ID and invalidate previous deliveries."""
+    job.extra_data.pop("discovery_token", None)
+    job.state = models.JobState.PENDING
+    job.dispatch_after = now
+    job.save(update_fields=["state", "extra_data", "dispatch_after"])
 
 
 @shared_task(bind=True)
@@ -292,6 +311,8 @@ def claim_initial_retrieval(job_id, *, patch_job=False):
                 job.extra_data["fulltext_ready"] = True
                 job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
             else:
+                if job.extra_data.get("restartable_discovery"):
+                    job.extra_data["discovery_token"] = str(uuid4())
                 job.dispatch_after = datetime.now(UTC) + DISCOVERY_RECOVERY_DELAY
             job.save(update_fields=["dispatch_after", "extra_data"])
         job.update_state(models.JobState.RUNNING)
@@ -317,10 +338,16 @@ def start_job(self, job_id):
             feed.feed_type == models.FeedType.SEARCH_INDEX
             or job.extra_data["use_feed_url_only"]
         ):
-            return [feed.url]
-        return wayback_helpers.get_wayback_urls(
-            feed.url, job.earliest_item_requested, job.latest_item_requested
-        )
+            urls = [feed.url]
+        elif job.extra_data.get("restartable_discovery") and "feed_urls" in job.extra_data:
+            urls = [entry["link"] for entry in job.extra_data["feed_urls"]]
+        else:
+            urls = wayback_helpers.get_wayback_urls(
+                feed.url, job.earliest_item_requested, job.latest_item_requested
+            )
+        if token := job.extra_data.get("discovery_token"):
+            return {"urls": urls, "discovery_token": token}
+        return urls
     except BaseException as e:
         job.update_state(models.JobState.FAILED)
         job.info = str(e)
@@ -328,8 +355,73 @@ def start_job(self, job_id):
         return []
 
 
+def get_discovery_job(job_id, token):
+    job = models.Job.objects.select_for_update().get(pk=job_id)
+    if (
+        job.state != models.JobState.RUNNING
+        or job.extra_data.get("discovery_token") != token
+        or job.extra_data.get("fulltext_ready")
+    ):
+        raise Ignore()
+    return job
+
+
+def run_restartable_discovery(task, urls, job_id, token):
+    with transaction.atomic():
+        job = get_discovery_job(job_id, token)
+        if "feed_urls" not in job.extra_data:
+            job.extra_data["feed_urls"] = [
+                dict(link=url, state="queued", posts_added=0) for url in urls
+            ]
+        job.dispatch_after = datetime.now(UTC) + DISCOVERY_RECOVERY_DELAY
+        job.save(update_fields=["extra_data", "dispatch_after"])
+        source_count = len(job.extra_data["feed_urls"])
+
+    for index in range(source_count):
+        # Article rows and source progress must commit together. A killed
+        # worker therefore leaves either both or neither for the next scan.
+        with transaction.atomic():
+            job = get_discovery_job(job_id, token)
+            entry = job.extra_data["feed_urls"][index]
+            if entry["state"] in ("completed", "failed"):
+                continue
+            feed = job.feed
+            if feed.feed_type == models.FeedType.SEARCH_INDEX:
+                posts = retrieve_posts_from_serper(feed, job, entry["link"])
+                parsed_feed, error = {}, None
+            else:
+                parsed_feed, posts, error = retrieve_posts_from_url(entry["link"], feed, job)
+            models.FulltextJob.objects.bulk_create([
+                models.FulltextJob(job_id=job_id, post_id=post.id, link=post.link)
+                for post in posts
+            ], batch_size=FULLTEXT_RECOVERY_BATCH_SIZE)
+            entry.update(state="failed" if error else "completed", posts_added=len(posts))
+            if error:
+                entry["error"] = str(error)
+            if parsed_feed:
+                feed.set_description(parsed_feed["description"])
+                feed.set_title(parsed_feed["title"])
+                feed.save()
+            job.save(update_fields=["extra_data"])
+
+    with transaction.atomic():
+        job = get_discovery_job(job_id, token)
+        if source_count:
+            feed = job.feed
+            feed.freshness = job.run_datetime
+            feed.save(update_fields=["freshness"])
+        job.extra_data["fulltext_ready"] = True
+        job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
+        job.save(update_fields=["extra_data", "dispatch_after"])
+        dispatch = resume_fulltext_retrieval.si(job_id).set(queue=job.extra_data.get("worker_queue"))
+        dispatch.stamp(job_id=str(job_id))
+    return task.replace(dispatch)
+
+
 @shared_task(bind=True, soft_time_limit=DISCOVERY_SOFT_LIMIT, time_limit=DISCOVERY_HARD_LIMIT)
 def retrieve_posts_from_links(self, urls, job_id):
+    if isinstance(urls, dict):
+        return run_restartable_discovery(self, urls["urls"], job_id, urls["discovery_token"])
     job = models.Job.objects.get(pk=job_id)
     queue = job.extra_data.get("worker_queue")
     callback = collect_and_schedule_removal.si(job_id).set(queue=queue)
@@ -665,7 +757,8 @@ def claim_fulltext(fulltext_job, task_id):
                 job.update_state(models.JobState.FAILED)
                 return False
             job.dispatch_after = now + fulltext_recovery_delay()
-            job.save(update_fields=["dispatch_after"])
+            job.extra_data.pop("resume_after_worker_stop", None)
+            job.save(update_fields=["dispatch_after", "extra_data"])
         return bool(claimed)
 
 

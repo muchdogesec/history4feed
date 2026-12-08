@@ -1156,3 +1156,27 @@ def test_fulltext_claim_rejects_second_worker(feed_posts):
         assert not claim_fulltext(fulltext, "duplicate")
     fulltext.refresh_from_db()
     assert fulltext.worker_task_id == "active"
+
+
+@pytest.mark.django_db
+def test_running_recovery_requeues_marked_discovery_under_the_same_id(feed):
+    from datetime import timedelta
+    from celery.exceptions import Ignore
+
+    job = Job.objects.create(
+        feed=feed,
+        state=models.JobState.RUNNING,
+        dispatch_after=dt.now(UTC) - timedelta(minutes=1),
+        extra_data={
+            "restartable_discovery": True,
+            "discovery_token": "old-delivery",
+            "feed_urls": [{"link": feed.url, "state": "completed", "posts_added": 1}],
+        },
+    )
+    recover_running_retrieval_jobs.run()
+    job.refresh_from_db()
+    assert job.state == models.JobState.PENDING
+    assert job.extra_data["feed_urls"][0]["state"] == "completed"
+    assert "discovery_token" not in job.extra_data
+    with pytest.raises(Ignore):
+        retrieve_posts_from_links.run({"urls": [feed.url], "discovery_token": "old-delivery"}, job.id)
