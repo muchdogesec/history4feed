@@ -205,6 +205,12 @@ class Post(models.Model):
     author = models.CharField(max_length=1000, help_text="author of the post", null=True, blank=True)
     categories = models.ManyToManyField(Category, related_name="posts", help_text="categories of the post", blank=True)
     feed = models.ForeignKey(Feed, on_delete=models.CASCADE, related_name="posts", help_text="feed id this item belongs too")
+    og_image_url = models.URLField(
+        max_length=2048,
+        null=True,
+        blank=True,
+        help_text="HTTPS Open Graph image URL declared by the post publisher.",
+    )
     is_full_text = models.BooleanField(default=False, help_text="if full text has been retrieved")
     content_type = models.CharField(default="plain/text", max_length=200, help_text="content type of the description")
     added_manually = models.BooleanField(default=False)
