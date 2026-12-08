@@ -753,6 +753,30 @@ def test_extract_article_html_recovers_cyber_press_subheadings_for_matching_body
         assert extract_article_html(body, "https://example.org/example-article/") == summary
 
 
+def test_extract_article_html_recovers_omitted_cisa_alert_paragraph():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    summary = "".join(
+        f"<p>The {topic} part of this alert includes useful background for readers of this notice.</p>"
+        for topic in ("first", "second", "third")
+    )
+    missing = '<p>Read the <a href="/guidance">related guidance</a> for more information about this alert and next steps.</p>'
+    canonical = f'<div class="c-field--name-body">{missing}</div>'
+    section = f'<div class="l-full__main">{summary}{canonical}</div>'
+    page = f"<main>{section}</main>"
+    url = "https://www.cisa.gov/news-events/alerts/2026/10/14/example-alert"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert 'href="https://www.cisa.gov/guidance"' in extract_article_html(page, url)
+        assert extract_article_html(page, url.replace("www.cisa.gov", "example.org")) == summary
+        assert extract_article_html(page.replace(canonical, canonical * 2), url) == summary
+        assert extract_article_html(page.replace(canonical, ""), url) == summary
+
+        complete_summary = summary + missing
+        readability.return_value.summary.return_value = complete_summary
+        assert extract_article_html(page, url) == complete_summary
+
+
 def test_extract_article_html_preserves_linked_cisa_resource_lists_for_matching_body():
     from history4feed.h4fscripts.h4f import extract_article_html
 
