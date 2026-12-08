@@ -1098,3 +1098,28 @@ def test_extract_article_html_preserves_chainguard_headings():
         assert extract_article_html(page, url.replace("www.chainguard.dev", "example.org")) == summary
         assert extract_article_html(page.replace("distinct article", "changed source"), url) == summary
         assert extract_article_html(page.replace(heading, ""), url) == summary
+
+
+def test_extract_article_html_recovers_threatpost_from_short_summary():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://threatpost.com/example-publisher-article/180448/"
+    summary = "<div><h3>Notice</h3><p>Publisher notice without the article body.</p></div>"
+    text = "This editorial paragraph contains source evidence for the publisher recovery fixture. " * 5
+    heading = "<h2>Article details</h2>"
+    body = (
+        f"<article class='c-article'><div class='c-article__content js-reading-content'>"
+        f"{heading}<p>{text}<a href='/source/'>Source</a></p>"
+        f"<p>{text}</p><p>{text}</p></div></article>"
+    )
+
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = extract_article_html(body, url)
+        assert heading in result and 'href="https://threatpost.com/source/"' in result
+        assert extract_article_html(body + body, url) == summary
+        assert extract_article_html(body, url.replace("threatpost.com", "example.org")) == summary
+        assert extract_article_html(body, "https://threatpost.com/feed/") == summary
+        assert extract_article_html(body.replace(text, "Short teaser."), url) == summary
+        readability.return_value.summary.return_value = f"<div><p>{text * 2}</p></div>"
+        assert extract_article_html(body, url) == readability.return_value.summary.return_value
