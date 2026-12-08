@@ -309,15 +309,19 @@ def extract_article_html(page: str, url: str) -> str:
                     if len((text := " ".join(paragraph.text_content().split())).split()) >= 12
                 }
 
-            summary_paragraphs = significant_paragraphs(summary_node)
-            if (
-                len(bodies) == 1
-                and len(summary_paragraphs) >= 3
-                and summary_paragraphs <= significant_paragraphs(cleaned)
-                and significant_paragraphs(bodies[0]) - summary_paragraphs
-            ):
-                cleaned.make_links_absolute(url, resolve_base_href=False)
-                return html.tostring(cleaned, encoding="unicode")
+            if len(bodies) == 1:
+                summary_paragraphs = significant_paragraphs(summary_node)
+                selected_dhs_logo = summary_words <= 15 and bool(summary_node.xpath(
+                    './/*[contains(concat(" ", normalize-space(@class), " "), " c-dhs-logo__content ")]'
+                ))
+                summary_belongs_to_section = (
+                    len(summary_paragraphs) >= 3
+                    and summary_paragraphs <= significant_paragraphs(cleaned)
+                )
+                omitted_body = significant_paragraphs(bodies[0]) - summary_paragraphs
+                if omitted_body and (not summary_words or selected_dhs_logo or summary_belongs_to_section):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
 
     article_list_layouts = {
         "www.zdnet.com": (

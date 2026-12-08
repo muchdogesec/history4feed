@@ -777,6 +777,34 @@ def test_extract_article_html_recovers_omitted_cisa_alert_paragraph():
         assert extract_article_html(page, url) == complete_summary
 
 
+@pytest.mark.parametrize("summary", [
+    "",
+    '<div class="c-dhs-logo__content">Department of Homeland Security</div>',
+])
+def test_extract_article_html_recovers_cisa_alert_from_empty_or_logo_summary(summary):
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    prose = "<p>This notice announces newly published advisories and explains where readers can find more information.</p>"
+    body = f'<div class="c-field--name-body">{prose}</div>'
+    links = '<ul><li><a href="/news-events/ics-advisories/icsa-25-352-01">Advisory</a></li></ul>'
+    section = f'<div class="l-full__main">{body}{links}</div>'
+    page = f"<main>{section}</main>"
+    url = "https://www.cisa.gov/news-events/alerts/2025/12/18/example-alert"
+
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = extract_article_html(page, url)
+        assert prose in result
+        assert 'href="https://www.cisa.gov/news-events/ics-advisories/icsa-25-352-01"' in result
+        assert extract_article_html(page, url.replace("www.cisa.gov", "example.org")) == summary
+        assert extract_article_html(page.replace(body, body * 2), url) == summary
+        assert extract_article_html(page.replace(prose, "<p>Short notice.</p>"), url) == summary
+
+        actual_short_summary = "<p>Legitimate short description.</p>"
+        readability.return_value.summary.return_value = actual_short_summary
+        assert extract_article_html(page, url) == actual_short_summary
+
+
 def test_extract_article_html_preserves_linked_cisa_resource_lists_for_matching_body():
     from history4feed.h4fscripts.h4f import extract_article_html
 
