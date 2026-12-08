@@ -16,6 +16,7 @@ H4F_DEFAULTS: dict[str, any] = {
     "BRAVE_SEARCH_API_KEY": None,
     "FULLTEXT_FETCH_TIMEOUT_SECONDS": 100, # time limit for fulltext fetch tasks
     "CANCEL_JOBS_ON_WORKER_READY": True,
+    "RESTARTABLE_DISCOVERY": False,
     "BACKFILL_QUEUE": None,
     "CREATE_POSTS_MAX_LENGTH": 100, # maximum number of posts that can be created in a single request
 }
@@ -32,6 +33,7 @@ class History4FeedServerSettings(APISettings):
     BRAVE_SEARCH_API_KEY: str
     FULLTEXT_FETCH_TIMEOUT_SECONDS: int
     CANCEL_JOBS_ON_WORKER_READY: bool
+    RESTARTABLE_DISCOVERY: bool
     BACKFILL_QUEUE: str | None
     CREATE_POSTS_MAX_LENGTH: int
     @property
