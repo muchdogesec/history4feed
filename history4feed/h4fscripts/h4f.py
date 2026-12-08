@@ -285,6 +285,40 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.cisa.gov"
+        and re.fullmatch(
+            r"/news-events/alerts/[0-9]{4}/[0-9]{2}/[0-9]{2}/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            location.path,
+        )
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        sections = document.xpath(
+            '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]'
+        )
+        if len(sections) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(sections[0])
+            bodies = cleaned.xpath(
+                './/*[contains(concat(" ", normalize-space(@class), " "), " c-field--name-body ")]'
+            )
+
+            def significant_paragraphs(node):
+                return {
+                    text for paragraph in node.xpath(".//p")
+                    if len((text := " ".join(paragraph.text_content().split())).split()) >= 12
+                }
+
+            summary_paragraphs = significant_paragraphs(summary_node)
+            if (
+                len(bodies) == 1
+                and len(summary_paragraphs) >= 3
+                and summary_paragraphs <= significant_paragraphs(cleaned)
+                and significant_paragraphs(bodies[0]) - summary_paragraphs
+            ):
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     article_list_layouts = {
         "www.zdnet.com": (
             r"/article/[a-z0-9]+(?:-[a-z0-9]+)+/?",
