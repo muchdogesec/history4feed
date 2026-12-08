@@ -1123,3 +1123,25 @@ def test_extract_article_html_recovers_threatpost_from_short_summary():
         assert extract_article_html(body.replace(text, "Short teaser."), url) == summary
         readability.return_value.summary.return_value = f"<div><p>{text * 2}</p></div>"
         assert extract_article_html(body, url) == readability.return_value.summary.return_value
+
+
+def test_netskope_recovers_missing_article_table_with_matching_prose():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://threatlabs.netskope.com/blog/2026/05/example-article/"
+    paragraphs = "".join(
+        f"<p>Editorial paragraph {i} describes matching publisher content and includes a reference.</p>"
+        for i in range(6)
+    )
+    table = '<table><tr><td><a href="/reference">Table entry</a></td></tr></table>'
+    body = f"<article class='max-w-4xl'>{paragraphs}{table}</article>"
+    page = f"<main>{body}</main>"
+    summary = f"<div>{paragraphs}</div>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert '<a href="https://threatlabs.netskope.com/reference">Table entry</a>' in extract_article_html(page, url)
+        assert extract_article_html(page.replace("matching", "different"), url) == summary
+        assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
+        assert extract_article_html(page, url.replace("/05/", "/13/")) == summary
+        assert extract_article_html(page, url.replace("threatlabs.netskope.com", "example.org")) == summary
+        assert extract_article_html(page.replace(table, ""), url) == summary
