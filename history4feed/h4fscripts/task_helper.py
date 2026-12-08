@@ -584,6 +584,7 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
     back_off_seconds = settings.WAYBACK_SLEEP_SECONDS
     all_posts: list[models.Post] = []
     parsed_feed = {}
+    requested_feed_url = url
     options = job.extra_data
     live_discovery = (
         options.get("use_feed_url_only") is True
@@ -617,9 +618,13 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
                             parsed_feed["feed_type"], url
                         )
                     )
+            # Trust the redirect destination for the configured feed itself.
+            # Archive and other discovery URLs must not authorize their domains.
+            resolved_feed_url = url if requested_feed_url == db_feed.url else None
             for post_dict in posts.values():
-                # make sure that post and feed share the same domain
-                post = add_post_to_db(db_feed, job, post_dict)
+                post = add_post_to_db(
+                    db_feed, job, post_dict, resolved_feed_url=resolved_feed_url
+                )
                 if not post:
                     continue
                 all_posts.append(post)
@@ -646,9 +651,14 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
     return parsed_feed, all_posts, error
 
 
-def add_post_to_db(db_feed: models.Feed, job: models.Job, post_dict: h4f.PostDict):
-    # make sure that post and feed share the same domain
-    if job.should_skip_post(post_dict.link):
+def add_post_to_db(
+    db_feed: models.Feed,
+    job: models.Job,
+    post_dict: h4f.PostDict,
+    *,
+    resolved_feed_url: str | None = None,
+):
+    if job.should_skip_post(post_dict.link, resolved_feed_url=resolved_feed_url):
         models.FulltextJob.objects.create(
             job_id=job.id,
             status=models.FullTextState.SKIPPED,

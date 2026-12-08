@@ -138,8 +138,20 @@ class Job(models.Model):
             retval[ft_job.status].append(dict(url=ft_job.link, id=ft_job.post_id, error=ft_job.error_str))
         return retval
     
-    def should_skip_post(self, post_link: str):
-        return (not self.include_remote_blogs) and urlparse(self.feed.url).hostname.split('.')[-2:] != urlparse(post_link).hostname.split('.')[-2:]
+    def should_skip_post(self, post_link: str, *, resolved_feed_url: str | None = None):
+        if self.include_remote_blogs:
+            return False
+
+        post_host = urlparse(post_link).hostname
+        if not post_host:
+            return True
+
+        post_domain = post_host.split(".")[-2:]
+        for feed_url in (self.feed.url, resolved_feed_url):
+            feed_host = urlparse(feed_url).hostname if feed_url else None
+            if feed_host and feed_host.split(".")[-2:] == post_domain:
+                return False
+        return True
     
     def cancel(self):
         state = self.update_state(JobState.CANCELLED)

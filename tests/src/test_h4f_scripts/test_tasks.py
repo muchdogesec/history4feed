@@ -635,6 +635,47 @@ def test_retrieve_posts_atom_success(mock_sleep, mock_fetch, mock_parse_feed, mo
     assert error is None
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("direct_poll", [True, False])
+def test_retrieve_posts_checks_domain_after_feed_redirect(direct_poll):
+    feed = Feed.objects.create(url="https://old.example.com/feed.xml", title="Test Feed")
+    job = Job.objects.create(feed=feed, include_remote_blogs=False)
+    resolved_url = "https://publisher.example.org/atom.xml"
+    requested_url = feed.url if direct_poll else "https://archive.example.net/feed.xml"
+    configured_post = "https://old.example.com/original"
+    redirected_post = "https://publisher.example.org/new"
+    unrelated_post = "https://elsewhere.example.net/unrelated"
+    parsed_posts = {
+        link: PostDict(title=link, link=link, pubdate=dt.now(UTC))
+        for link in (configured_post, redirected_post, unrelated_post)
+    }
+
+    with (
+        patch(
+            "history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries",
+            return_value=(b"atom", "application/atom+xml", resolved_url),
+        ),
+        patch(
+            "history4feed.h4fscripts.task_helper.h4f.parse_feed_from_content",
+            return_value={"feed_type": FeedType.ATOM},
+        ),
+        patch(
+            "history4feed.h4fscripts.task_helper.h4f.parse_posts_from_atom_feed",
+            return_value=parsed_posts,
+        ) as parse_posts,
+    ):
+        _, posts, error = retrieve_posts_from_url(requested_url, feed, job)
+
+    assert error is None
+    parse_posts.assert_called_once_with(resolved_url, b"atom")
+    assert [post.link for post in posts] == (
+        [configured_post, redirected_post] if direct_poll else [configured_post]
+    )
+    assert set(job.fulltext_jobs.filter(status=FullTextState.SKIPPED).values_list(
+        "link", flat=True
+    )) == ({unrelated_post} if direct_poll else {redirected_post, unrelated_post})
+
+
 @patch("history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries")
 @patch("history4feed.h4fscripts.task_helper.h4f.parse_feed_from_content")
 @patch("time.sleep")
