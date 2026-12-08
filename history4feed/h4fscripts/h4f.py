@@ -370,6 +370,10 @@ def extract_article_html(page: str, url: str) -> str:
             r"/[0-9]{4}/[0-9]{2}/[a-z0-9]+(?:-[a-z0-9]+)+/?",
             '//article//*[contains(concat(" ", normalize-space(@class), " "), " article-body ")]',
         ),
+        "threatlabs.netskope.com": (
+            r"/blog/[0-9]{4}/(?:0[1-9]|1[0-2])/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//main//article[contains(concat(" ", normalize-space(@class), " "), " max-w-4xl ")]',
+        ),
     }
     layout = article_list_layouts.get(location.netloc)
     if location.scheme == "https" and layout and re.fullmatch(layout[0], location.path):
@@ -377,7 +381,7 @@ def extract_article_html(page: str, url: str) -> str:
         bodies = document.xpath(layout[1])
         if len(bodies) == 1:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
-            if location.netloc == "securityboulevard.com":
+            if location.netloc in {"securityboulevard.com", "threatlabs.netskope.com"}:
                 article_cells = cleaned.xpath(".//table//td")
                 summary_cells = summary_node.xpath(".//table//td")
                 outside_tables = ".//text()[not(ancestor::table)]"
@@ -396,7 +400,7 @@ def extract_article_html(page: str, url: str) -> str:
             summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(item_xpath)}
             body_text_xpath = f".//text()[not(ancestor::{list_item})]"
             if (
-                location.netloc != "www.zdnet.com"
+                location.netloc not in {"www.zdnet.com", "threatlabs.netskope.com"}
                 and summary_items < article_items
                 and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
                 == " ".join(" ".join(summary_node.xpath(body_text_xpath)).split())
