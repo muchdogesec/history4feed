@@ -1076,3 +1076,25 @@ def test_extract_article_html_recovers_zdnet_editorial_content_from_single_artic
         assert extract_article_html(page.replace("deployment", "upgrade"), url) == summary
         assert extract_article_html(page.replace("/guide", "/homepage"), url) == summary
         assert extract_article_html(page, url.replace("/article/", "/other/")) == summary
+
+
+def test_extract_article_html_preserves_chainguard_headings():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://www.chainguard.dev/unchained/an-example-article"
+    paragraphs = "".join(
+        f"<p>Paragraph {i} contains enough distinct article words for a stable comparison fixture.</p>"
+        for i in range(3)
+    )
+    heading = "<h2>Published section heading</h2>"
+    body = f"<div class='richtext'>{heading}{paragraphs}</div>"
+    page = f"<main>{body}</main>"
+    summary = f"<div>{paragraphs}</div>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        assert heading in extract_article_html(page, url)
+        assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
+        assert extract_article_html(page, url.replace("/unchained/", "/about/")) == summary
+        assert extract_article_html(page, url.replace("www.chainguard.dev", "example.org")) == summary
+        assert extract_article_html(page.replace("distinct article", "changed source"), url) == summary
+        assert extract_article_html(page.replace(heading, ""), url) == summary

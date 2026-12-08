@@ -259,15 +259,20 @@ def extract_article_html(page: str, url: str) -> str:
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
 
-    if (
-        location.scheme == "https"
-        and location.netloc == "cyberpress.org"
-        and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
-    ):
+    article_structure_layouts = {
+        "cyberpress.org": (
+            r"/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//*[contains(concat(" ", normalize-space(@class), " "), " td-post-content ")]',
+        ),
+        "www.chainguard.dev": (
+            r"/unchained/[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            '//div[contains(concat(" ", normalize-space(@class), " "), " richtext ")]',
+        ),
+    }
+    structure_layout = article_structure_layouts.get(location.netloc)
+    if location.scheme == "https" and structure_layout and re.fullmatch(structure_layout[0], location.path):
         document = html.document_fromstring(page, base_url=url)
-        bodies = document.xpath(
-            '//*[contains(concat(" ", normalize-space(@class), " "), " td-post-content ")]'
-        )
+        bodies = document.xpath(structure_layout[1])
         if len(bodies) == 1:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
             paragraphs = {
