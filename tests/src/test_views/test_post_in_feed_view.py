@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from django.forms import ValidationError
 import pytest
 from rest_framework import status
@@ -77,6 +78,20 @@ def test_new_create_post_job(feed):
         assert post.link == posts_data[0]["link"]
         assert post.title == posts_data[0]["title"]
         assert post.feed_id == feed.id
+
+        feed.refresh_from_db()
+        expected_pubdate = datetime(2024, 8, 20, 10, tzinfo=timezone.utc)
+        assert feed.earliest_item_pubdate == expected_pubdate
+        assert feed.latest_item_pubdate == expected_pubdate
+
+        request.data = {"posts": [
+            {"link": "https://example.com/newer-post", "title": "Newer post",
+             "pubdate": "2024-09-01T00:00:00Z"},
+        ]}
+        feed_post_view().new_create_post_job(request, feed.id)
+        feed.refresh_from_db()
+        assert feed.earliest_item_pubdate == expected_pubdate
+        assert feed.latest_item_pubdate == datetime(2024, 9, 1, tzinfo=timezone.utc)
 
 
 @pytest.mark.django_db

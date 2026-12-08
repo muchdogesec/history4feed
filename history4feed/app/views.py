@@ -692,14 +692,16 @@ class feed_post_view(
         # job_resp.update(post_id=post.id)
         return Response(job_resp, status=status.HTTP_201_CREATED)
 
+    @transaction.atomic
     def new_create_post_job(self, request, feed_id):
-        feed_obj = get_object_or_404(Feed, id=feed_id)
+        feed_obj = get_object_or_404(Feed.objects.select_for_update(no_key=True), id=feed_id)
         data = request.data
 
         s = CreatePostsSerializer(data=data, context=dict(feed_id=feed_id))
         s.is_valid(raise_exception=True)
 
         posts = s.save(added_manually=True, deleted_manually=False)
+        feed_obj.save(update_fields=["earliest_item_pubdate", "latest_item_pubdate"])
 
         job_obj = task_helper.new_patch_posts_job(feed_obj, posts)
         return job_obj
