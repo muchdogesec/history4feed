@@ -618,9 +618,13 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
                             parsed_feed["feed_type"], url
                         )
                     )
-            # Trust the redirect destination for the configured feed itself.
-            # Archive and other discovery URLs must not authorize their domains.
-            resolved_feed_url = url if requested_feed_url == db_feed.url else None
+            resolved_feed_url = None
+            # Only a direct fetch can change the domain used for this poll.
+            if requested_feed_url == db_feed.url and url != requested_feed_url:
+                if models.Feed.objects.filter(url=url).exclude(pk=db_feed.pk).exists():
+                    logger.info("Redirect destination %s is already tracked as another feed", url)
+                else:
+                    resolved_feed_url = url
             for post_dict in posts.values():
                 post = add_post_to_db(
                     db_feed, job, post_dict, resolved_feed_url=resolved_feed_url

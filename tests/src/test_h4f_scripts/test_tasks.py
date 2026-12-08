@@ -636,11 +636,18 @@ def test_retrieve_posts_atom_success(mock_sleep, mock_fetch, mock_parse_feed, mo
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("direct_poll", [True, False])
-def test_retrieve_posts_checks_domain_after_feed_redirect(direct_poll):
+@pytest.mark.parametrize(
+    ("direct_poll", "destination_tracked", "allow_redirected_post"),
+    [(True, False, True), (False, False, False), (True, True, False)],
+)
+def test_retrieve_posts_checks_domain_after_feed_redirect(
+    direct_poll, destination_tracked, allow_redirected_post
+):
     feed = Feed.objects.create(url="https://old.example.com/feed.xml", title="Test Feed")
     job = Job.objects.create(feed=feed, include_remote_blogs=False)
     resolved_url = "https://publisher.example.org/atom.xml"
+    if destination_tracked:
+        Feed.objects.create(url=resolved_url, title="Existing destination feed")
     requested_url = feed.url if direct_poll else "https://archive.example.net/feed.xml"
     configured_post = "https://old.example.com/original"
     redirected_post = "https://publisher.example.org/new"
@@ -669,11 +676,11 @@ def test_retrieve_posts_checks_domain_after_feed_redirect(direct_poll):
     assert error is None
     parse_posts.assert_called_once_with(resolved_url, b"atom")
     assert [post.link for post in posts] == (
-        [configured_post, redirected_post] if direct_poll else [configured_post]
+        [configured_post, redirected_post] if allow_redirected_post else [configured_post]
     )
     assert set(job.fulltext_jobs.filter(status=FullTextState.SKIPPED).values_list(
         "link", flat=True
-    )) == ({unrelated_post} if direct_poll else {redirected_post, unrelated_post})
+    )) == ({unrelated_post} if allow_redirected_post else {redirected_post, unrelated_post})
 
 
 @patch("history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries")
