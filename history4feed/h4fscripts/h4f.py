@@ -196,6 +196,26 @@ def extract_article_html(page: str, url: str) -> str:
     summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
     if (
+        summary_words <= 60
+        and location.scheme == "https"
+        and location.netloc == "threatpost.com"
+        and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/[0-9]{6}/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//article[contains(concat(" ", normalize-space(@class), " "), " c-article ")]'
+            '//div[contains(concat(" ", normalize-space(@class), " "), " c-article__content ")'
+            ' and contains(concat(" ", normalize-space(@class), " "), " js-reading-content ")]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            if len(cleaned.text_content().split()) >= 150 and sum(
+                len(paragraph.text_content().split()) >= 12 for paragraph in cleaned.xpath(".//p")
+            ) >= 3:
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
+    if (
         location.scheme == "https"
         and location.netloc == "labs.cosmicbytez.ca"
         and location.path.startswith(("/news/", "/security/"))
