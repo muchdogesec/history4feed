@@ -15,7 +15,7 @@ from history4feed.h4fscripts.exceptions import (
     FetchRedirect,
 )
 from types import SimpleNamespace
-from history4feed.h4fscripts.h4f import get_full_text
+from history4feed.h4fscripts.h4f import get_full_text, get_full_text_with_preview
 from history4feed.h4fscripts.exceptions import history4feedException
 from readability import Document as ReadabilityDocument
 
@@ -355,6 +355,22 @@ def test_get_full_text_success(mock_summary, mock_fetch, mock_readability, dummy
     mock_fetch.assert_called_once_with(dummy_url, use_scrapfly_asp=use_scrapfly)
     mock_readability.assert_called_once_with("<html>Article</html>", url=dummy_url)
     mock_summary.assert_called_once()
+
+
+def test_get_full_text_with_preview_captures_original_head_using_final_article_url():
+    original = "https://example.org/redirect"
+    resolved = "https://publisher.example/posts/article"
+    page = b'<head><meta property="og:image" content="../cover.jpg"></head><body>Article</body>'
+    with (
+        patch("history4feed.h4fscripts.h4f.fetch_legacy_article", return_value=None),
+        patch("history4feed.h4fscripts.h4f.fetch_canonical_article", return_value=None),
+        patch("history4feed.h4fscripts.h4f.fetch_page_with_retries", return_value=(page, "text/html", resolved)) as fetch,
+        patch("history4feed.h4fscripts.h4f.extract_article_html", return_value="<p>Article</p>"),
+    ):
+        assert get_full_text_with_preview(original, use_scrapfly_asp=False) == (
+            "<p>Article</p>", "text/html", "https://publisher.example/cover.jpg"
+        )
+    fetch.assert_called_once()
 
 
 def test_get_full_text_uses_resolved_article_url_for_parsing():

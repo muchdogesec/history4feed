@@ -466,8 +466,8 @@ def test_first_index_dispatches_a_complete_manifest_in_bounded_turns(feed):
         FulltextJob.objects.create(job=job, post=post, link=url)
 
     with patch(
-        "history4feed.h4fscripts.task_helper.h4f.get_full_text",
-        return_value=("<p>Publisher article body</p>", "text/html"),
+        "history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview",
+        return_value=("<p>Publisher article body</p>", "text/html", None),
     ) as fetch:
         for generation, expected_count in enumerate([16, 16, 1]):
             with patch.object(resume_fulltext_retrieval, "replace") as replace:
@@ -826,13 +826,13 @@ def dummy_post():
     return post
 
 @patch("history4feed.h4fscripts.task_helper.logger")
-@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text")
+@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview")
 @patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get")
 @pytest.mark.parametrize("use_scrapfly_asp", [True, False])
 def test_retrieve_full_text_success(mock_get_job, mock_get_full_text, mock_logger, dummy_ftjob, use_scrapfly_asp):
     mock_get_job.return_value = dummy_ftjob
     dummy_ftjob.is_cancelled.return_value = False
-    mock_get_full_text.return_value = ("<p>Content</p>", "text/html")
+    mock_get_full_text.return_value = ("<p>Content</p>", "text/html", "https://cdn.example.com/preview.jpg")
     dummy_ftjob.job.extra_data = {"use_scrapfly_asp": use_scrapfly_asp}
 
     retrieve_full_text(dummy_ftjob.pk)
@@ -842,6 +842,7 @@ def test_retrieve_full_text_success(mock_get_job, mock_get_full_text, mock_logge
     assert dummy_ftjob.error_str == ""
     assert dummy_ftjob.post.description == "<p>Content</p>"
     assert dummy_ftjob.post.content_type == "text/html"
+    assert dummy_ftjob.post.og_image_url == "https://cdn.example.com/preview.jpg"
     assert dummy_ftjob.post.is_full_text is True
     dummy_ftjob.save.assert_called_once()
     dummy_ftjob.post.save.assert_called_once()
@@ -860,7 +861,7 @@ def test_retrieve_full_text_cancelled(mock_get_job, dummy_ftjob):
     dummy_ftjob.post.save.assert_not_called()
 
 
-@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text", side_effect=Exception("boom"))
+@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview", side_effect=Exception("boom"))
 @patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get")
 def test_retrieve_full_text_exception(mock_get_job, mock_get_text, dummy_ftjob):
     mock_get_job.return_value = dummy_ftjob
@@ -876,8 +877,8 @@ def test_retrieve_full_text_exception(mock_get_job, mock_get_text, dummy_ftjob):
 
 @patch("history4feed.h4fscripts.task_helper.logger")
 @patch(
-    "history4feed.h4fscripts.task_helper.h4f.get_full_text",
-    return_value=("<p>Content</p>", "text/html"),
+    "history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview",
+    return_value=("<p>Content</p>", "text/html", "https://cdn.example.com/preview.jpg"),
 )
 @patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get")
 def test_retrieve_full_text_post_save_exception(
@@ -897,7 +898,7 @@ def test_retrieve_full_text_post_save_exception(
     mock_logger.error.assert_called_once()
 
 
-@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text")
+@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview")
 @patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get")
 def test_retrieve_full_text_soft_timeout(mock_get_job, mock_get_text, dummy_ftjob):
     from celery.exceptions import SoftTimeLimitExceeded
@@ -914,7 +915,7 @@ def test_retrieve_full_text_soft_timeout(mock_get_job, mock_get_text, dummy_ftjo
     dummy_ftjob.post.save.assert_not_called()
 
 
-@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text")
+@patch("history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview")
 @patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get")
 def test_retrieve_full_text_hard_timeout(mock_get_job, mock_get_text, dummy_ftjob):
     from celery.exceptions import TimeLimitExceeded

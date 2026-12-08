@@ -111,7 +111,7 @@ class PostSerializer(serializers.ModelSerializer):
         list_serializer_class = PostListSerializer
         model = Post
         exclude = ['feed', 'deleted_manually', 'description']
-        read_only_fields = ["id", "datetime_updated", "datetime_added", "is_full_text", "content_type", "added_manually"]
+        read_only_fields = ["id", "datetime_updated", "datetime_added", "is_full_text", "content_type", "added_manually", "og_image_url"]
 
     def validate_categories(self, value):
         return [Category.objects.get_or_create(name=name)[0].name for name in value]

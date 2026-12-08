@@ -712,11 +712,12 @@ def retrieve_full_text(self, ftjob_pk):
         if fulltext_job.is_cancelled():
             raise JobCancelled()
         else:
-            fulltext_job.post.description, fulltext_job.post.content_type = (
-                h4f.get_full_text(
-                    fulltext_job.post.link, use_scrapfly_asp=use_scrapfly_asp
-                )
+            article, content_type, image_url = h4f.get_full_text_with_preview(
+                fulltext_job.post.link, use_scrapfly_asp=use_scrapfly_asp
             )
+            fulltext_job.post.description = article
+            fulltext_job.post.content_type = content_type
+            fulltext_job.post.og_image_url = image_url
             fulltext_job.post.is_full_text = True
             fulltext_job.status = models.FullTextState.RETRIEVED
             fulltext_job.error_str = ""

@@ -15,6 +15,7 @@ from readability import Document as ReadabilityDocument
 import brotli
 from types import SimpleNamespace
 from . import logger
+from .opengraph import publisher_og_image
 from .xml_utils import getAtomLink, getFirstChildByTag, getFirstElementByTag, getText
 from .yeswehack import fetch_canonical_article, fetch_legacy_article, preserve_canonical_article
 from .exceptions import (
@@ -548,16 +549,34 @@ def extract_article_html(page: str, url: str) -> str:
 
 
 def get_full_text(link, use_scrapfly_asp):
+    article, content_type, _ = _get_full_text(link, use_scrapfly_asp, include_image=False)
+    return article, content_type
+
+
+def get_full_text_with_preview(link, use_scrapfly_asp):
+    return _get_full_text(link, use_scrapfly_asp, include_image=True)
+
+
+def _fetch_article_page(link, use_scrapfly_asp):
+    resolved = fetch_legacy_article(link) or fetch_canonical_article(link)
+    if resolved is not None:
+        return resolved, True
+    return fetch_page_with_retries(link, use_scrapfly_asp=use_scrapfly_asp), False
+
+
+def get_publisher_preview(link, use_scrapfly_asp):
+    (page, _, resolved_url), _ = _fetch_article_page(link, use_scrapfly_asp)
+    return publisher_og_image(page, resolved_url)
+
+
+def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
-        resolved = fetch_legacy_article(link) or fetch_canonical_article(link)
-        if resolved is None:
-            page, content_type, url = fetch_page_with_retries(link, use_scrapfly_asp=use_scrapfly_asp)
-        else:
-            page, content_type, url = resolved
-            article = preserve_canonical_article(page, url)
-            if article is not None:
-                return article, content_type
-        return extract_article_html(page.decode(), url), content_type
+        (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
+        article = preserve_canonical_article(page, url) if canonical else None
+        image_url = publisher_og_image(page, url) if include_image else None
+        if article is None:
+            article = extract_article_html(page.decode(), url)
+        return article, content_type, image_url
     except SoftTimeLimitExceeded:
         raise
     except BaseException as e:
