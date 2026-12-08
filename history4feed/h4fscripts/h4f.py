@@ -319,7 +319,7 @@ def extract_article_html(page: str, url: str) -> str:
                     and summary_paragraphs <= significant_paragraphs(cleaned)
                 )
                 omitted_body = significant_paragraphs(bodies[0]) - summary_paragraphs
-                if omitted_body and (selected_dhs_logo or summary_belongs_to_section):
+                if omitted_body and (not summary_words or selected_dhs_logo or summary_belongs_to_section):
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
 

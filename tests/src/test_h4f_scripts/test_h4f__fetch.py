@@ -777,10 +777,13 @@ def test_extract_article_html_recovers_omitted_cisa_alert_paragraph():
         assert extract_article_html(page, url) == complete_summary
 
 
-def test_extract_article_html_recovers_cisa_alert_when_readability_selects_dhs_logo():
+@pytest.mark.parametrize("summary", [
+    "",
+    '<div class="c-dhs-logo__content">Department of Homeland Security</div>',
+])
+def test_extract_article_html_recovers_cisa_alert_from_empty_or_logo_summary(summary):
     from history4feed.h4fscripts.h4f import extract_article_html
 
-    summary = '<div class="c-dhs-logo__content">Department of Homeland Security</div>'
     prose = "<p>This notice announces newly published advisories and explains where readers can find more information.</p>"
     body = f'<div class="c-field--name-body">{prose}</div>'
     links = '<ul><li><a href="/news-events/ics-advisories/icsa-25-352-01">Advisory</a></li></ul>'
