@@ -1279,6 +1279,8 @@ def test_running_recovery_requeues_marked_discovery_under_the_same_id(feed):
     ("queue", "outcome", "deferred"),
     [
         ("backfill", "accepted", True),
+        ("old-backfill", "accepted", True),
+        ("unrelated", "accepted", False),
         ("backfill", "failed", False),
         ("backfill", "claimed", False),
         ("backfill", "superseded", False),
@@ -1293,6 +1295,7 @@ def test_pending_retrieval_deadline_after_broker_publish(feed_posts, settings, q
 
     settings.HISTORY4FEED_SETTINGS = {
         **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill",
+        "DRAINING_BACKFILL_QUEUES": ("old-backfill",),
     }
     feed, posts = feed_posts
     now = dt.now(UTC)
@@ -1329,8 +1332,9 @@ def test_pending_retrieval_deadline_after_broker_publish(feed_posts, settings, q
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("broker_accepts", [True, False])
+@pytest.mark.parametrize("queue", ["backfill", "old-backfill"])
 def test_historical_patch_keeps_one_nested_dispatch_until_recovery(
-    feed_posts, settings, django_capture_on_commit_callbacks, broker_accepts
+    feed_posts, settings, django_capture_on_commit_callbacks, broker_accepts, queue
 ):
     from datetime import timedelta
 
@@ -1339,13 +1343,14 @@ def test_historical_patch_keeps_one_nested_dispatch_until_recovery(
 
     settings.HISTORY4FEED_SETTINGS = {
         **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill",
+        "DRAINING_BACKFILL_QUEUES": ("old-backfill",),
     }
     feed, posts = feed_posts
     now = dt.now(UTC)
     job = Job.objects.create(
         feed=feed,
         dispatch_after=now + timedelta(minutes=30),
-        extra_data={"worker_queue": "backfill", "patch_post_ids": [str(posts[0].pk)]},
+        extra_data={"worker_queue": queue, "patch_post_ids": [str(posts[0].pk)]},
     )
     ids = [str(posts[0].pk)]
 
@@ -1378,8 +1383,9 @@ def test_historical_patch_keeps_one_nested_dispatch_until_recovery(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("queue", ["backfill", "old-backfill"])
 def test_historical_patch_lock_uses_one_durable_recovery_deadline(
-    feed_posts, settings, django_capture_on_commit_callbacks
+    feed_posts, settings, django_capture_on_commit_callbacks, queue
 ):
     from datetime import timedelta
 
@@ -1388,6 +1394,7 @@ def test_historical_patch_lock_uses_one_durable_recovery_deadline(
 
     settings.HISTORY4FEED_SETTINGS = {
         **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill",
+        "DRAINING_BACKFILL_QUEUES": ("old-backfill",),
     }
     feed, posts = feed_posts
     now = dt.now(UTC)
@@ -1395,7 +1402,7 @@ def test_historical_patch_lock_uses_one_durable_recovery_deadline(
     job = Job.objects.create(
         feed=feed, state=models.JobState.PENDING, dispatch_after=original_deadline,
         extra_data={
-            "worker_queue": "backfill",
+            "worker_queue": queue,
             "patch_post_ids": [str(posts[0].pk)],
             "patch_publish_after": original_deadline.isoformat(),
         },
