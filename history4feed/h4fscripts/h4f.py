@@ -725,6 +725,35 @@ def _fetch_article_page(link, use_scrapfly_asp):
     return fetch_page_with_retries(link, use_scrapfly_asp=use_scrapfly_asp), False
 
 
+_REVIEWED_SYNDICATED_SOURCES = {
+    "https://arcticwolf.com/resources/news/many-it-leaders-click-phishing-links-and-some-dont-report-them/":
+        "https://www.ciodive.com/news/phishing-it-leaders-ai-arctic-wolf/803150/",
+}
+
+
+def get_reviewed_syndicated_text(original_url):
+    """Fetch an exact reviewed publisher URL for an existing press-clipping post."""
+    publisher_url = _REVIEWED_SYNDICATED_SOURCES.get(original_url)
+    if publisher_url is None:
+        return None
+
+    page = bytearray()
+    with requests.get(publisher_url, timeout=(3, 10), allow_redirects=False, stream=True) as response:
+        if response.status_code != 200:
+            raise HTTPFetchError(publisher_url, response.status_code, response.reason)
+        content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+        if content_type != "text/html":
+            raise history4feedException("Reviewed publisher response is not HTML")
+        for chunk in response.iter_content(chunk_size=64_000):
+            page.extend(chunk)
+            if len(page) > 1_000_000:
+                raise history4feedException("Reviewed publisher response exceeds the size limit")
+
+    body = bytes(page)
+    article = extract_article_html(body.decode(errors="replace"), publisher_url)
+    return article, "text/html", publisher_og_image(body, publisher_url)
+
+
 def get_reviewed_archive_text(link, timestamp):
     """Read a specific, reviewed Internet Archive snapshot of the original page."""
     location = urlsplit(link)

@@ -856,8 +856,8 @@ def test_retrieve_full_text_success(mock_get_job, mock_get_full_text, mock_logge
 
 
 @pytest.mark.parametrize("matches", [True, False])
-@pytest.mark.parametrize("archive", [True, False])
-def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches, archive):
+@pytest.mark.parametrize("source", ["direct", "archive", "syndicated"])
+def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches, source):
     from hashlib import sha256
 
     article = "<p>Reviewed article</p>"
@@ -870,9 +870,11 @@ def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matc
         "expected_html_digests": {"5": sha256(reviewed.encode()).hexdigest()},
     }
     fetch_method = "get_full_text_with_preview"
-    if archive:
+    if source == "archive":
         dummy_ftjob.job.extra_data["reviewed_archive_timestamps"] = {"5": "20261202075031"}
         fetch_method = "get_reviewed_archive_text"
+    elif source == "syndicated":
+        fetch_method = "get_reviewed_syndicated_text"
     with (
         patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get", return_value=dummy_ftjob),
         patch(f"history4feed.h4fscripts.task_helper.h4f.{fetch_method}", return_value=(article, "text/html", None)),
