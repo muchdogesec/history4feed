@@ -146,6 +146,35 @@ def test_get_publish_date_adds_utc_when_missing_timezone():
 
 
 @pytest.mark.parametrize(
+    ("parse_posts", "xml"),
+    [
+        (
+            parse_posts_from_rss_feed,
+            b"""<rss><channel>
+                <item><link>/empty</link><pubDate/></item>
+                <item><link>/missing</link></item>
+                <item><link>/dated</link><pubDate>2026-12-01T12:00:00Z</pubDate></item>
+            </channel></rss>""",
+        ),
+        (
+            parse_posts_from_atom_feed,
+            b"""<feed xmlns="http://www.w3.org/2005/Atom">
+                <entry><link href="/empty"/><published> </published></entry>
+                <entry><link href="/missing"/></entry>
+                <entry><link href="/dated"/><published/><updated>2026-12-01T12:00:00Z</updated></entry>
+            </feed>""",
+        ),
+    ],
+)
+def test_skips_undated_entries_and_preserves_dated_entries(parse_posts, xml):
+    url = "https://example.test/dated"
+    posts = parse_posts("https://example.test/feed", xml)
+
+    assert list(posts) == [url]
+    assert posts[url].pubdate == datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
     ("xml", "expected_author"),
     [
         (
