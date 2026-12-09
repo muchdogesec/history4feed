@@ -658,6 +658,15 @@ def _fetch_article_page(link, use_scrapfly_asp):
     resolved = fetch_legacy_article(link) or fetch_canonical_article(link)
     if resolved is not None:
         return resolved, True
+    location = urlsplit(link)
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.f5.com"
+        and re.fullmatch(r"/labs/labs/articles/[a-z0-9]+(?:-+[a-z0-9]+)+/?", location.path)
+    ):
+        # Some F5 feed entries repeat the Labs path segment. Correct the
+        # request here so historical posts keep their original link and ID.
+        link = location._replace(path=location.path.removeprefix("/labs")).geturl()
     return fetch_page_with_retries(link, use_scrapfly_asp=use_scrapfly_asp), False
 
 

@@ -1349,3 +1349,35 @@ def test_extract_article_html_f5_list_ignores_footnote_markers_for_matching(list
         assert "<sup>1</sup>" in result
     else:
         assert result == summary
+
+
+@pytest.mark.parametrize(
+    "link, request_url",
+    [
+        (
+            "https://www.f5.com/labs/labs/articles/example--article/?campaign=rss",
+            "https://www.f5.com/labs/articles/example--article/?campaign=rss",
+        ),
+        (
+            "https://www.f5.com/labs/articles/example-article",
+            "https://www.f5.com/labs/articles/example-article",
+        ),
+        (
+            "https://example.com/labs/labs/articles/example-article",
+            "https://example.com/labs/labs/articles/example-article",
+        ),
+        (
+            "https://www.f5.com/labs/labs/resources/example-article",
+            "https://www.f5.com/labs/labs/resources/example-article",
+        ),
+    ],
+)
+def test_get_full_text_corrects_duplicate_f5_labs_path_only_for_article(link, request_url):
+    page = b"<article><p>Publisher article</p></article>"
+    with (
+        patch.object(h4f, "fetch_page_with_retries", return_value=(page, "text/html", request_url)) as fetch,
+        patch.object(h4f, "extract_article_html", return_value=page.decode()) as extract,
+    ):
+        assert h4f.get_full_text(link, use_scrapfly_asp=True) == (page.decode(), "text/html")
+    fetch.assert_called_once_with(request_url, use_scrapfly_asp=True)
+    extract.assert_called_once_with(page.decode(), request_url)
