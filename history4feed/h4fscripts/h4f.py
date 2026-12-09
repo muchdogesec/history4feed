@@ -759,11 +759,14 @@ def parse_feed_from_content(data: bytes, url: str):
 
 
 def get_publish_date(item):
-    for k in PUBDATE_TAGS:
-        published = getFirstElementByTag(item, k)
-        if published:
+    for tag in PUBDATE_TAGS:
+        date_text = getText(getFirstElementByTag(item, tag)).strip()
+        if date_text:
             break
-    date = parse_date(getText(published))
+    else:
+        return None
+
+    date = parse_date(date_text)
     if not date.tzinfo:
         date = date.replace(tzinfo=UTC)
     return date.astimezone(UTC)
@@ -788,11 +791,16 @@ def get_author(item):
 
 
 def parse_items(elem, link):
+    pubdate = get_publish_date(elem)
+    if pubdate is None:
+        logger.debug("Skipping undated feed entry: %s", link)
+        return None
+
     return PostDict(
         # element = elem,
         link=link,
         title=getText(getFirstElementByTag(elem, "title")),
-        pubdate=get_publish_date(elem),
+        pubdate=pubdate,
         author=get_author(elem),
         categories=get_categories(elem),
         description="",
@@ -807,8 +815,11 @@ def parse_posts_from_rss_feed(base_url, data) -> dict[str, PostDict]:
 
     for item in channel.getElementsByTagName("item"):
         link = urljoin(base_url, getText(getFirstElementByTag(item, "link")).strip())
-        entries[link] = parse_items(item, link)
-        entries[link].description = parse_rss_description(item)
+        post = parse_items(item, link)
+        if post is None:
+            continue
+        post.description = parse_rss_description(item)
+        entries[link] = post
     return entries
 
 
@@ -818,10 +829,13 @@ def parse_posts_from_atom_feed(base_url, data):
 
     for item in document.getElementsByTagName("entry"):
         link = urljoin(base_url, getAtomLink(item, rel="alternate"))
-        entries[link] = parse_items(item, link)
-        entries[link].description, content_type = parse_atom_description(item)
+        post = parse_items(item, link)
+        if post is None:
+            continue
+        post.description, content_type = parse_atom_description(item)
         if content_type:
-            entries[link].content_type = content_type
+            post.content_type = content_type
+        entries[link] = post
     return entries
 
 
