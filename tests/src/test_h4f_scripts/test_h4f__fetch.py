@@ -1416,6 +1416,29 @@ def test_reviewed_archive_refuses_a_redirect():
         response.iter_content.assert_not_called()
 
 
+def test_extract_article_html_recovers_netcraft_framer_body_when_summary_is_empty():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "Netcraft retained this historical report on the acquisition. " * 5
+    page = f'''<html><body><main><section data-framer-name="Content">
+        <div data-framer-name="Container"><div data-framer-name="Content">
+            <div data-framer-component-type="RichTextContainer">
+                <p>{paragraph}</p><p>{paragraph}<a href="/related">Source</a></p>
+            </div>
+        </div><div data-framer-name="Related"><p>Related posts</p></div></div>
+    </section></main></body></html>'''
+    empty = "<div></div>"
+
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = empty
+        result = extract_article_html(page, "https://www.netcraft.com/blog/example-report")
+        assert paragraph in result
+        assert 'href="https://www.netcraft.com/related"' in result
+        assert "Related posts" not in result
+        with pytest.raises(history4feedException, match="empty body"):
+            extract_article_html(page, "https://example.org/blog/example-report")
+
+
 def test_extract_article_html_preserves_cio_dive_deck_only_when_missing():
     from history4feed.h4fscripts.h4f import extract_article_html
 
