@@ -670,6 +670,32 @@ def _fetch_article_page(link, use_scrapfly_asp):
     return fetch_page_with_retries(link, use_scrapfly_asp=use_scrapfly_asp), False
 
 
+def get_reviewed_archive_text(link, timestamp):
+    """Read a specific, reviewed Internet Archive snapshot of the original page."""
+    location = urlsplit(link)
+    if (
+        not re.fullmatch(r"[0-9]{14}", timestamp)
+        or location.scheme != "https"
+        or not location.hostname
+        or location.username is not None
+        or location.password is not None
+        or location.fragment
+    ):
+        raise ValueError("Expected a reviewed HTTPS publisher URL and archive timestamp")
+    archive_url = f"https://web.archive.org/web/{timestamp}id_/{link}"
+    size_limit = 2_000_000
+    page = bytearray()
+    with requests.get(archive_url, timeout=(3, 10), allow_redirects=False, stream=True) as response:
+        if response.status_code != 200:
+            raise HTTPFetchError(archive_url, response.status_code, response.reason)
+        for chunk in response.iter_content(chunk_size=64_000):
+            page.extend(chunk)
+            if len(page) > size_limit:
+                raise ValueError("Reviewed archive response exceeds the size limit")
+    article = extract_article_html(page.decode(errors="replace"), link)
+    return article, "text/html", publisher_og_image(bytes(page), link)
+
+
 def get_publisher_preview(link, use_scrapfly_asp):
     (page, _, resolved_url), _ = _fetch_article_page(link, use_scrapfly_asp)
     return publisher_og_image(page, resolved_url)

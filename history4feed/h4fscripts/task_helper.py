@@ -106,7 +106,8 @@ def new_job(
 
 def new_patch_posts_job(
     feed: models.Feed, posts: list[models.Post], include_remote_blogs=True,
-    *, historical_backfill=False, expected_html_digests: Optional[dict[str, str]] = None
+    *, historical_backfill=False, expected_html_digests: Optional[dict[str, str]] = None,
+    reviewed_archive_timestamps: Optional[dict[str, str]] = None
 ):
     extra_data = {
         "use_scrapfly_asp": feed.use_scrapfly_asp,
@@ -119,6 +120,13 @@ def new_patch_posts_job(
         ):
             raise ValueError("Expected reviewed HTML digests for requested posts")
         extra_data["expected_html_digests"] = expected_html_digests.copy()
+    if reviewed_archive_timestamps:
+        if reviewed_archive_timestamps.keys() - (expected_html_digests or {}).keys() or any(
+            not re.fullmatch(r"[0-9]{14}", timestamp)
+            for timestamp in reviewed_archive_timestamps.values()
+        ):
+            raise ValueError("Reviewed archive snapshots require an expected HTML digest per post")
+        extra_data["reviewed_archive_timestamps"] = reviewed_archive_timestamps.copy()
     if historical_backfill:
         extra_data["historical_backfill"] = True
     backfill_queue(extra_data)
@@ -722,14 +730,21 @@ def retrieve_full_text(self, ftjob_pk):
         if fulltext_job.is_cancelled():
             raise JobCancelled()
         else:
-            article, content_type, image_url = h4f.get_full_text_with_preview(
-                fulltext_job.post.link, use_scrapfly_asp=use_scrapfly_asp
-            )
-            expected_html = fulltext_job.job.extra_data.get("expected_html_digests", {})
-            if expected_html:
-                digest = expected_html.get(str(fulltext_job.post_id))
-                if digest is not None and sha256(article.encode()).hexdigest() != digest:
-                    raise ValueError("Fetched HTML does not match the reviewed capture")
+            metadata = fulltext_job.job.extra_data
+            expected_html = metadata.get("expected_html_digests", {})
+            archive_timestamps = metadata.get("reviewed_archive_timestamps", {})
+            digest = expected_html.get(str(fulltext_job.post_id)) if expected_html else None
+            timestamp = archive_timestamps.get(str(fulltext_job.post_id)) if archive_timestamps else None
+            if timestamp:
+                if not digest:
+                    raise ValueError("Reviewed archive snapshot has no expected HTML digest")
+                article, content_type, image_url = h4f.get_reviewed_archive_text(fulltext_job.post.link, timestamp)
+            else:
+                article, content_type, image_url = h4f.get_full_text_with_preview(
+                    fulltext_job.post.link, use_scrapfly_asp=use_scrapfly_asp
+                )
+            if digest is not None and sha256(article.encode()).hexdigest() != digest:
+                raise ValueError("Fetched HTML does not match the reviewed capture")
             fulltext_job.post.description = article
             fulltext_job.post.content_type = content_type
             fulltext_job.post.og_image_url = image_url

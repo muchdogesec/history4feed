@@ -824,6 +824,7 @@ def dummy_ftjob(dummy_post):
     ftjob.pk = 1
     ftjob.status = None
     ftjob.error_str = ""
+    ftjob.job.extra_data = {"use_scrapfly_asp": False}
     return ftjob
 @pytest.fixture
 def dummy_post():
@@ -855,7 +856,8 @@ def test_retrieve_full_text_success(mock_get_job, mock_get_full_text, mock_logge
 
 
 @pytest.mark.parametrize("matches", [True, False])
-def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches):
+@pytest.mark.parametrize("archive", [True, False])
+def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches, archive):
     from hashlib import sha256
 
     article = "<p>Reviewed article</p>"
@@ -867,9 +869,13 @@ def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matc
         "use_scrapfly_asp": False,
         "expected_html_digests": {"5": sha256(reviewed.encode()).hexdigest()},
     }
+    fetch_method = "get_full_text_with_preview"
+    if archive:
+        dummy_ftjob.job.extra_data["reviewed_archive_timestamps"] = {"5": "20261202075031"}
+        fetch_method = "get_reviewed_archive_text"
     with (
         patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get", return_value=dummy_ftjob),
-        patch("history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview", return_value=(article, "text/html", None)),
+        patch(f"history4feed.h4fscripts.task_helper.h4f.{fetch_method}", return_value=(article, "text/html", None)),
     ):
         retrieve_full_text(dummy_ftjob.pk)
 

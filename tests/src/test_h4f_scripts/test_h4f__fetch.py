@@ -1381,3 +1381,36 @@ def test_get_full_text_corrects_duplicate_f5_labs_path_only_for_article(link, re
         assert h4f.get_full_text(link, use_scrapfly_asp=True) == (page.decode(), "text/html")
     fetch.assert_called_once_with(request_url, use_scrapfly_asp=True)
     extract.assert_called_once_with(page.decode(), request_url)
+
+
+def test_reviewed_archive_uses_fixed_snapshot_and_original_publisher_url():
+    link = "https://publisher.example/articles/example"
+    timestamp = "20261202075031"
+    page = b"<article><p>Reviewed historical article</p></article>"
+    with (
+        patch.object(h4f.requests, "get") as get,
+        patch.object(h4f, "extract_article_html", return_value=page.decode()) as extract,
+        patch.object(h4f, "publisher_og_image", return_value=None) as preview,
+    ):
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.iter_content.return_value = [page]
+        assert h4f.get_reviewed_archive_text(link, timestamp) == (page.decode(), "text/html", None)
+
+    get.assert_called_once_with(
+        f"https://web.archive.org/web/{timestamp}id_/{link}",
+        timeout=(3, 10),
+        allow_redirects=False,
+        stream=True,
+    )
+    extract.assert_called_once_with(page.decode(), link)
+    preview.assert_called_once_with(page, link)
+
+
+def test_reviewed_archive_refuses_a_redirect():
+    with patch.object(h4f.requests, "get") as get:
+        response = get.return_value.__enter__.return_value
+        response.status_code = 302
+        with pytest.raises(h4f.HTTPFetchError):
+            h4f.get_reviewed_archive_text("https://publisher.example/article", "20261202075031")
+        response.iter_content.assert_not_called()
