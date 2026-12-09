@@ -216,6 +216,33 @@ def extract_article_html(page: str, url: str) -> str:
     summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
     if (
+        location.scheme == "https"
+        and location.netloc == "abnormal.ai"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        articles = document.xpath('//main[@id="main-content"]//article')
+        if len(articles) == 1:
+            article = articles[0]
+            paragraphs = {" ".join(p.text_content().split()) for p in article.xpath(".//p")}
+            summary_paragraphs = {
+                " ".join(p.text_content().split()) for p in summary_node.xpath(".//p")
+            }
+            card_paragraphs = {
+                " ".join(p.text_content().split())
+                for p in article.xpath('./section//div[@data-key-insight="true" and @role="button"]//p')
+            }
+            matched_body = {
+                text for text in paragraphs & summary_paragraphs - card_paragraphs
+                if len(text.split()) >= 8
+            }
+            missing_cards = card_paragraphs - summary_paragraphs
+            if len(matched_body) >= 3 and any(len(text.split()) >= 8 for text in missing_cards):
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
+    if (
         summary_words == 0
         and location.scheme == "https"
         and location.netloc == "www.netcraft.com"
