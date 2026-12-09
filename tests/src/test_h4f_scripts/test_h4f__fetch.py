@@ -1141,23 +1141,30 @@ def test_extract_article_html_recovers_threatpost_from_short_summary():
         assert extract_article_html(body, url) == readability.return_value.summary.return_value
 
 
-def test_netskope_recovers_missing_article_table_with_matching_prose():
+@pytest.mark.parametrize(
+    "host, path, unsupported_path, article_class",
+    [
+        ("threatlabs.netskope.com", "/blog/2026/05/example-article/", "/blog/2026/13/example-article/", "max-w-4xl"),
+        ("cyble.com", "/blog/example-article/", "/news/example-article/", "cbp-article"),
+    ],
+)
+def test_recovers_missing_article_table_with_matching_prose(host, path, unsupported_path, article_class):
     from history4feed.h4fscripts.h4f import extract_article_html
 
-    url = "https://threatlabs.netskope.com/blog/2026/05/example-article/"
+    url = f"https://{host}{path}"
     paragraphs = "".join(
         f"<p>Editorial paragraph {i} describes matching publisher content and includes a reference.</p>"
         for i in range(6)
     )
     table = '<table><tr><td><a href="/reference">Table entry</a></td></tr></table>'
-    body = f"<article class='max-w-4xl'>{paragraphs}{table}</article>"
+    body = f"<article class='{article_class}'>{paragraphs}{table}</article>"
     page = f"<main>{body}</main>"
     summary = f"<div>{paragraphs}</div>"
     with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
         readability.return_value.summary.return_value = summary
-        assert '<a href="https://threatlabs.netskope.com/reference">Table entry</a>' in extract_article_html(page, url)
+        assert f'<a href="https://{host}/reference">Table entry</a>' in extract_article_html(page, url)
         assert extract_article_html(page.replace("matching", "different"), url) == summary
         assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
-        assert extract_article_html(page, url.replace("/05/", "/13/")) == summary
-        assert extract_article_html(page, url.replace("threatlabs.netskope.com", "example.org")) == summary
+        assert extract_article_html(page, f"https://{host}{unsupported_path}") == summary
+        assert extract_article_html(page, f"https://example.org{path}") == summary
         assert extract_article_html(page.replace(table, ""), url) == summary

@@ -382,7 +382,7 @@ def extract_article_html(page: str, url: str) -> str:
         bodies = document.xpath(layout[1])
         if len(bodies) == 1:
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
-            if location.netloc in {"securityboulevard.com", "threatlabs.netskope.com"}:
+            if location.netloc in {"cyble.com", "securityboulevard.com", "threatlabs.netskope.com"}:
                 article_cells = cleaned.xpath(".//table//td")
                 summary_cells = summary_node.xpath(".//table//td")
                 outside_tables = ".//text()[not(ancestor::table)]"
