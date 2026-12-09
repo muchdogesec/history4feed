@@ -198,6 +198,24 @@ def extract_article_html(page: str, url: str) -> str:
     summary_words = len(summary_text.split())
     if (
         location.scheme == "https"
+        and location.netloc == "www.ciodive.com"
+        and re.fullmatch(r"/news/[a-z0-9-]+/[0-9]+/?", location.path)
+        and summary_words >= 60
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        decks = document.xpath(
+            '//article[contains(concat(" ", normalize-space(@class), " "), " brief ")]'
+            '//div[contains(concat(" ", normalize-space(@class), " "), " article-title-wrapper ")]/p'
+        )
+        if len(decks) == 1:
+            deck = " ".join(decks[0].text_content().split())
+            capture_text = " ".join(summary_text.split())
+            if deck and deck not in capture_text:
+                paragraph = html.Element("p")
+                paragraph.text = deck
+                return html.tostring(paragraph, encoding="unicode") + summary
+    if (
+        location.scheme == "https"
         and location.netloc == "www.f5.com"
         and re.fullmatch(
             r"/labs/articles/(?:(?:threat-intelligence|cisotociso)/)?[a-z0-9]+(?:-+[a-z0-9]+)+/?",
