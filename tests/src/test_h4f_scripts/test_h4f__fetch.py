@@ -1168,3 +1168,23 @@ def test_recovers_missing_article_table_with_matching_prose(host, path, unsuppor
         assert extract_article_html(page, f"https://{host}{unsupported_path}") == summary
         assert extract_article_html(page, f"https://example.org{path}") == summary
         assert extract_article_html(page.replace(table, ""), url) == summary
+
+
+def test_cyble_recovers_list_when_summary_retains_consent_prompt():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://cyble.com/blog/example-article/"
+    prose = "".join(f"<p>Editorial paragraph {i} supplies coherent context for the source article.</p>" for i in range(6))
+    article_list = "<ul><li>First item</li></ul>"
+    consent = "<p><a>Click here</a> to accept Advertising cookies and load this content</p>"
+    page = f"<article class='cbp-article'>{prose}{article_list}</article>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        summary = f"<div>{prose}{consent}</div>"
+        readability.return_value.summary.return_value = summary
+        assert article_list in extract_article_html(page, url)
+        assert consent not in extract_article_html(page, url)
+        assert extract_article_html(page.replace("coherent", "different"), url) == summary
+        assert extract_article_html(page, url.replace("/blog/", "/news/")) == summary
+        nonconsent = summary.replace("load this content", "receive additional updates")
+        readability.return_value.summary.return_value = nonconsent
+        assert extract_article_html(page, url) == nonconsent
