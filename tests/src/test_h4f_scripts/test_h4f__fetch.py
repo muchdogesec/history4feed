@@ -646,6 +646,31 @@ def test_extract_article_html_recovers_list_and_table_roundup(dummy_url):
         readability.assert_called_with(article, url=dummy_url)
 
 
+def test_extract_article_html_recovers_netscout_asert_article_from_empty_summary():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "This research article provides defensive analysis of network activity. " * 12
+    page = f"""
+    <nav>Site navigation</nav>
+    <main>
+        <article class="node node--type-blog node--view-mode-full">
+            <p>{paragraph}</p><a href="/related">Related</a><script>untrusted()</script>
+        </article>
+    </main>
+    """
+    url = "https://www.netscout.com/blog/asert/example-report"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<div></div>"
+        result = extract_article_html(page, url)
+        with pytest.raises(history4feedException, match="Article extraction produced an empty body"):
+            extract_article_html(page, "https://www.netscout.com/blog/example-report")
+
+    assert paragraph.strip() in result
+    assert 'href="https://www.netscout.com/related"' in result
+    assert "Site navigation" not in result
+    assert "untrusted()" not in result
+
+
 @pytest.mark.parametrize("summary", ["<div></div>", "<p>Home Alerts Advisories</p>"])
 def test_extract_article_html_recovers_csa_article_from_short_summary(summary):
     from history4feed.h4fscripts.h4f import extract_article_html
