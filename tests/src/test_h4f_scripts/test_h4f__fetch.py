@@ -1414,3 +1414,19 @@ def test_reviewed_archive_refuses_a_redirect():
         with pytest.raises(h4f.HTTPFetchError):
             h4f.get_reviewed_archive_text("https://publisher.example/article", "20261202075031")
         response.iter_content.assert_not_called()
+
+
+def test_extract_article_html_preserves_cio_dive_deck_only_when_missing():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    deck = "The subtitle provides related context."
+    page = f'<article class="brief"><div class="article-title-wrapper"><p>{deck}</p></div></article>'
+    body = '<p>' + 'Publisher article body text. ' * 20 + '</p>'
+    url = "https://www.ciodive.com/news/example-report/123456/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = body
+        assert extract_article_html(page, url) == f"<p>{deck}</p>" + body
+        assert extract_article_html(page, "https://example.org/news/example-report/123456/") == body
+        contains_deck = f"<p>{deck}</p>" + body
+        readability.return_value.summary.return_value = contains_deck
+        assert extract_article_html(page, url) == contains_deck
