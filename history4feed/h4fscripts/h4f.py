@@ -253,7 +253,12 @@ def extract_article_html(page: str, url: str) -> str:
             '/div[@data-framer-name="Container"]/div[@data-framer-name="Content"]'
             '/div[@data-framer-component-type="RichTextContainer"]'
         )
-        if len(bodies) == 1:
+        faq = None
+        if len(bodies) == 2 and bodies[0].getparent() is bodies[1].getparent():
+            headings = bodies[1].xpath("./h2 | ./h3")
+            if headings and " ".join(headings[0].text_content().split()).casefold() == "faqs":
+                faq = bodies[1]
+        if len(bodies) == 1 or faq is not None:
             article = bodies[0]
             use_article = summary_words == 0
             if not use_article:
@@ -274,6 +279,8 @@ def extract_article_html(page: str, url: str) -> str:
                     matched = len(article_paragraphs & summary_paragraphs)
                     use_article = matched >= 3 and matched * 4 >= len(article_paragraphs) * 3
             if use_article:
+                if faq is not None:
+                    article.append(faq)
                 cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
                 if len(cleaned.text_content().split()) >= 60 and len(cleaned.xpath(".//p")) >= 2:
                     cleaned.make_links_absolute(url, resolve_base_href=False)

@@ -1503,6 +1503,14 @@ def test_extract_article_html_preserves_missing_netcraft_self_linked_section_hea
         readability.return_value.summary.return_value = intro + heading + middle
         assert h4f.extract_article_html(page, url) == intro + heading + middle
 
+        faq = '<div data-framer-component-type="RichTextContainer"><h3>FAQs</h3><p>A publisher answer.</p></div>'
+        page_with_faq = page.replace('</div><aside>', faq + '</div><aside>')
+        readability.return_value.summary.return_value = intro + middle
+        capture = h4f.extract_article_html(page_with_faq, url)
+        assert capture.index("A separate section") < capture.index("A publisher answer.")
+        unrelated = page_with_faq.replace("<h3>FAQs</h3>", "<h3>Related posts</h3>")
+        assert h4f.extract_article_html(unrelated, url) == intro + middle
+
 
 def test_extract_article_html_preserves_cio_dive_deck_only_when_missing():
     from history4feed.h4fscripts.h4f import extract_article_html
