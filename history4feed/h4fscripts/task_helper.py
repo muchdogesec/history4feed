@@ -772,8 +772,10 @@ def retrieve_full_text(self, ftjob_pk):
                     raise ValueError("Reviewed archive snapshot has no expected HTML digest")
                 article, content_type, image_url = h4f.get_reviewed_archive_text(fulltext_job.post.link, timestamp)
             else:
-                article, content_type, image_url = h4f.get_full_text_with_preview(
-                    fulltext_job.post.link, use_scrapfly_asp=use_scrapfly_asp
+                link = fulltext_job.post.link
+                reviewed = h4f.get_reviewed_syndicated_text(link) if digest is not None else None
+                article, content_type, image_url = reviewed or h4f.get_full_text_with_preview(
+                    link, use_scrapfly_asp=use_scrapfly_asp
                 )
             if digest is not None and sha256(article.encode()).hexdigest() != digest:
                 raise ValueError("Fetched HTML does not match the reviewed capture")

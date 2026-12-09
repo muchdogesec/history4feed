@@ -1473,3 +1473,32 @@ def test_extract_article_html_removes_esentire_blog_promotions_only():
         assert "Sales promotion." not in cleaned and "Author biography." not in cleaned
         extract_article_html(page, "https://example.org/blog/example-report")
         assert readability.call_args.args[0] == page
+
+
+@pytest.mark.parametrize("status,content_type,expected_error", [
+    (302, "text/html", h4f.HTTPFetchError),
+    (200, "application/json", h4f.history4feedException),
+])
+def test_reviewed_syndicated_article_rejects_redirects_and_non_html(status, content_type, expected_error):
+    original = next(iter(h4f._REVIEWED_SYNDICATED_SOURCES))
+    with patch.object(h4f.requests, "get") as get:
+        response = get.return_value.__enter__.return_value
+        response.status_code = status
+        response.headers = {"Content-Type": content_type}
+        with pytest.raises(expected_error):
+            h4f.get_reviewed_syndicated_text(original)
+        response.iter_content.assert_not_called()
+
+
+def test_reviewed_syndicated_article_fetches_only_exact_publisher_pair():
+    (original, publisher), = h4f._REVIEWED_SYNDICATED_SOURCES.items()
+    page = b"<article><p>Reviewed public publisher article.</p></article>"
+    with patch.object(h4f.requests, "get") as get:
+        assert h4f.get_reviewed_syndicated_text(original + "?different") is None
+        get.assert_not_called()
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.headers = {"Content-Type": "text/html; charset=utf-8"}
+        response.iter_content.return_value = [page]
+        assert "Reviewed public publisher article." in h4f.get_reviewed_syndicated_text(original)[0]
+        get.assert_called_once_with(publisher, timeout=(3, 10), allow_redirects=False, stream=True)
