@@ -646,6 +646,29 @@ def test_extract_article_html_recovers_list_and_table_roundup(dummy_url):
         readability.assert_called_with(article, url=dummy_url)
 
 
+def test_extract_article_html_recovers_human_publisher_body_from_short_summary():
+    paragraph = "The publisher research report describes observations and defensive findings. " * 20
+    page = f"""
+    <main><nav>Site navigation</nav>
+        <article class="content max-w-full">
+            <p>{paragraph}</p><a href="/related">Related</a><script>untrusted()</script>
+        </article>
+    </main>
+    """
+    url = "https://www.humansecurity.com/learn/blog/disrupting-pareto/"
+    summary = "<p>Visit our latest research</p>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = h4f.extract_article_html(page, url)
+        other = h4f.extract_article_html(page, "https://www.humansecurity.com/newsroom/example")
+
+    assert paragraph.strip() in result
+    assert 'href="https://www.humansecurity.com/related"' in result
+    assert "Site navigation" not in result
+    assert "untrusted()" not in result
+    assert other == summary
+
+
 def test_extract_article_html_recovers_netscout_asert_article_from_empty_summary():
     from history4feed.h4fscripts.h4f import extract_article_html
 
