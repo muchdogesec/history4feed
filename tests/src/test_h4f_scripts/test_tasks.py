@@ -1323,3 +1323,53 @@ def test_pending_retrieval_deadline_after_broker_publish(feed_posts, settings, q
         assert job.dispatch_after == short_deadline + timedelta(seconds=1)
     else:
         assert job.dispatch_after == short_deadline
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("broker_accepts", [True, False])
+def test_historical_patch_keeps_one_nested_dispatch_until_recovery(
+    feed_posts, settings, django_capture_on_commit_callbacks, broker_accepts
+):
+    from datetime import timedelta
+
+    from kombu.exceptions import OperationalError
+    from history4feed.h4fscripts.task_helper import create_celery_tasks_for_post_patch
+
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill",
+    }
+    feed, posts = feed_posts
+    now = dt.now(UTC)
+    job = Job.objects.create(
+        feed=feed,
+        dispatch_after=now + timedelta(minutes=30),
+        extra_data={"worker_queue": "backfill", "patch_post_ids": [str(posts[0].pk)]},
+    )
+    ids = [str(posts[0].pk)]
+
+    def dispatch():
+        with django_capture_on_commit_callbacks(execute=True):
+            create_celery_tasks_for_post_patch.run(job.pk, ids)
+
+    with patch("celery.canvas._chain.apply_async") as publish:
+        if broker_accepts:
+            dispatch()
+        else:
+            publish.side_effect = OperationalError("broker unavailable")
+            with pytest.raises(OperationalError):
+                dispatch()
+        dispatch()
+        publish.assert_called_once()
+        job.refresh_from_db()
+        expected_minutes = 30 if broker_accepts else 5
+        assert now + timedelta(minutes=expected_minutes) <= job.dispatch_after
+        assert job.dispatch_after < now + timedelta(minutes=expected_minutes + 1)
+
+        expired = now - timedelta(seconds=1)
+        job.extra_data["patch_publish_after"] = expired.isoformat()
+        job.dispatch_after = expired
+        job.save(update_fields=["extra_data", "dispatch_after"])
+        publish.side_effect = None
+        dispatch()
+        assert publish.call_count == 2
+    assert FulltextJob.objects.filter(job=job).count() == 1
