@@ -1276,3 +1276,28 @@ def test_extract_article_html_recovers_f5_table(path, matches, duplicate, restor
         assert 'href="https://www.f5.com/labs/reference"' in result
     else:
         assert result == summary
+
+
+@pytest.mark.parametrize("list_missing", [True, False])
+def test_extract_article_html_f5_list_ignores_footnote_markers_for_matching(list_missing):
+    paragraphs = [
+        f"<p>Article paragraph {index} describes a separate observation with enough words for body matching.</p>"
+        for index in range(4)
+    ]
+    source_paragraphs = "".join(
+        paragraph.replace("</p>", f'<a href="#article-footnote_{index}"><sup>{index}</sup></a></p>')
+        for index, paragraph in enumerate(paragraphs)
+    )
+    lessons = "<ul><li>These lessons contain enough substantive source text to justify restoring the missing article list.</li></ul>"
+    page = (
+        '<main><article><div id="custom-portable-text-rich-text" class="article-portable-text">'
+        f"{source_paragraphs}{lessons}</div></article></main>"
+    )
+    summary = f"<article>{''.join(paragraphs)}{'' if list_missing else lessons}</article>"
+    with patch.object(h4f.ReadabilityDocument, "summary", return_value=summary):
+        result = h4f.extract_article_html(page, "https://www.f5.com/labs/articles/example-article")
+    if list_missing:
+        assert lessons in result
+        assert "<sup>1</sup>" in result
+    else:
+        assert result == summary

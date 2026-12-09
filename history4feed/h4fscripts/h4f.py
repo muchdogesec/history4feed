@@ -203,26 +203,34 @@ def extract_article_html(page: str, url: str) -> str:
             r"/labs/articles/(?:(?:threat-intelligence|cisotociso)/)?[a-z0-9]+(?:-+[a-z0-9]+)+/?",
             location.path,
         )
-        and not summary_node.xpath(".//table//td")
     ):
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(
             '//main//article//div[@id="custom-portable-text-rich-text" and '
             'contains(concat(" ", normalize-space(@class), " "), " article-portable-text ")]'
         )
-        if len(bodies) == 1 and bodies[0].xpath(".//table//td"):
-            article_paragraphs = {
-                " ".join(p.text_content().split()) for p in bodies[0].xpath(".//p")
-                if len(p.text_content().split()) >= 12
-            }
-            summary_paragraphs = {
-                " ".join(p.text_content().split()) for p in summary_node.xpath(".//p")
-            }
-            matched = len(article_paragraphs & summary_paragraphs)
-            if matched >= 3 and matched * 4 >= len(article_paragraphs) * 3:
-                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
-                cleaned.make_links_absolute(url, resolve_base_href=False)
-                return html.tostring(cleaned, encoding="unicode")
+        if len(bodies) == 1:
+            article = bodies[0]
+            missing_table = article.xpath(".//table//td") and not summary_node.xpath(".//table//td")
+            missing_items = list_item_text_counts(article) - list_item_text_counts(summary_node)
+            missing_list_content = any(len(item.split()) >= 12 for item in missing_items)
+            if missing_table or missing_list_content:
+                article_paragraphs = set()
+                for paragraph in article.xpath(".//p"):
+                    fragments = paragraph.xpath(
+                        './/text()[not(ancestor::a[starts-with(@href, "#article-footnote_")])]'
+                    )
+                    text = " ".join("".join(fragments).split())
+                    if len(text.split()) >= 12:
+                        article_paragraphs.add(text)
+                summary_paragraphs = {
+                    " ".join(p.text_content().split()) for p in summary_node.xpath(".//p")
+                }
+                matched = len(article_paragraphs & summary_paragraphs)
+                if matched >= 3 and matched * 4 >= len(article_paragraphs) * 3:
+                    cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
 
     if (
         summary_words <= 60
