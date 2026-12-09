@@ -469,6 +469,22 @@ def extract_article_html(page: str, url: str) -> str:
     if summary_words < 60:
         if (
             location.scheme == "https"
+            and location.netloc == "www.csa.gov.sg"
+            and re.fullmatch(
+                r"/alerts-and-advisories/(?:alerts/al|advisories/ad)-\d{4}-\d+/?",
+                location.path,
+            )
+        ):
+            document = html.document_fromstring(page, base_url=url)
+            mains = document.xpath('//main[@id="main-content"]')
+            if len(mains) == 1:
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(mains[0])
+                if len(cleaned.text_content().split()) >= max(60, summary_words * 3):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
+        if (
+            location.scheme == "https"
             and location.netloc == "www.ncsc.gov.uk"
             and location.path.startswith(("/news/", "/blog-post/"))
         ):
