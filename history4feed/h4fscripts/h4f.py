@@ -197,6 +197,34 @@ def extract_article_html(page: str, url: str) -> str:
     summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
     if (
+        location.scheme == "https"
+        and location.netloc == "www.f5.com"
+        and re.fullmatch(
+            r"/labs/articles/(?:(?:threat-intelligence|cisotociso)/)?[a-z0-9]+(?:-+[a-z0-9]+)+/?",
+            location.path,
+        )
+        and not summary_node.xpath(".//table//td")
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//main//article//div[@id="custom-portable-text-rich-text" and '
+            'contains(concat(" ", normalize-space(@class), " "), " article-portable-text ")]'
+        )
+        if len(bodies) == 1 and bodies[0].xpath(".//table//td"):
+            article_paragraphs = {
+                " ".join(p.text_content().split()) for p in bodies[0].xpath(".//p")
+                if len(p.text_content().split()) >= 12
+            }
+            summary_paragraphs = {
+                " ".join(p.text_content().split()) for p in summary_node.xpath(".//p")
+            }
+            matched = len(article_paragraphs & summary_paragraphs)
+            if matched >= 3 and matched * 4 >= len(article_paragraphs) * 3:
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
+    if (
         summary_words <= 60
         and location.scheme == "https"
         and location.netloc == "threatpost.com"

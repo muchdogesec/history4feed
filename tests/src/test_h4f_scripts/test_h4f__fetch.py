@@ -1245,3 +1245,34 @@ def test_cyble_recovers_list_when_summary_retains_consent_prompt():
         nonconsent = summary.replace("load this content", "receive additional updates")
         readability.return_value.summary.return_value = nonconsent
         assert extract_article_html(page, url) == nonconsent
+
+
+@pytest.mark.parametrize(
+    "path, matches, duplicate, restores",
+    [
+        ("/labs/articles/example-article", True, False, True),
+        ("/labs/articles/example--article", True, False, True),
+        ("/labs/articles/threat-intelligence/example-article", True, False, True),
+        ("/labs/articles/example-article", False, False, False),
+        ("/labs/articles/example-article", True, True, False),
+        ("/resources/example-article", True, False, False),
+    ],
+)
+def test_extract_article_html_recovers_f5_table(path, matches, duplicate, restores):
+    paragraphs = "".join(
+        f"<p>Paragraph {index} provides a separate observation for our article fixture with enough words.</p>"
+        for index in range(3)
+    )
+    body = (
+        '<div id="custom-portable-text-rich-text" class="article-portable-text">'
+        f'{paragraphs}<table><tr><td><a href="/labs/reference">Evidence</a></td></tr></table></div>'
+    )
+    page = f"<main><article>{body}{body if duplicate else ''}</article></main>"
+    summary = f"<article>{paragraphs if matches else '<p>Unrelated capture.</p>'}</article>"
+    with patch.object(h4f.ReadabilityDocument, "summary", return_value=summary):
+        result = h4f.extract_article_html(page, f"https://www.f5.com{path}")
+    if restores:
+        assert "<td>" in result
+        assert 'href="https://www.f5.com/labs/reference"' in result
+    else:
+        assert result == summary
