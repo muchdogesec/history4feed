@@ -505,6 +505,22 @@ def extract_article_html(page: str, url: str) -> str:
     if summary_words < 60:
         if (
             location.scheme == "https"
+            and location.netloc == "www.humansecurity.com"
+            and re.fullmatch(r"/learn/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+        ):
+            document = html.document_fromstring(page, base_url=url)
+            articles = document.xpath(
+                '//main//article[contains(concat(" ", normalize-space(@class), " "),'
+                ' " content ")]'
+            )
+            if len(articles) == 1:
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(articles[0])
+                if len(cleaned.text_content().split()) >= max(150, summary_words * 3):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
+        if (
+            location.scheme == "https"
             and location.netloc == "www.netscout.com"
             and re.fullmatch(r"/blog/asert/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
         ):
