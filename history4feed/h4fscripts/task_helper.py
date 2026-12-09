@@ -285,6 +285,18 @@ def resume_fulltext_retrieval(self, job_id, generation=0):
     return self.replace(workflow)
 
 
+def publish_post_patch(job, task, queue, claimed_extra):
+    task.apply_async(link_error=error_handler.s(job.pk).set(queue=queue))
+    if claimed_extra is not None:
+        deadline = datetime.now(UTC) + BACKFILL_PUBLISHED_RETRY_DELAY
+        models.Job.objects.filter(
+            pk=job.pk, state=models.JobState.PENDING, extra_data=claimed_extra,
+        ).update(
+            extra_data={**claimed_extra, "patch_publish_after": deadline.isoformat()},
+            dispatch_after=deadline,
+        )
+
+
 @shared_task
 @transaction.atomic
 def create_celery_tasks_for_post_patch(job_id, post_ids):
@@ -292,6 +304,19 @@ def create_celery_tasks_for_post_patch(job_id, post_ids):
     if job_obj.state != models.JobState.PENDING:
         return
     queue = job_obj.extra_data.get("worker_queue")
+    claimed_extra = None
+    if queue and queue == settings.BACKFILL_QUEUE and job_obj.dispatch_after is not None:
+        now = datetime.now(UTC)
+        # Older outer deliveries can still be in Redis after the inner chain
+        # was accepted. Give the chain time to start before sending it again.
+        publish_after = job_obj.extra_data.get("patch_publish_after")
+        if publish_after and datetime.fromisoformat(publish_after) > now:
+            return
+        deadline = now + PUBLISH_RETRY_DELAY
+        claimed_extra = {**job_obj.extra_data, "patch_publish_after": deadline.isoformat()}
+        job_obj.extra_data = claimed_extra
+        job_obj.dispatch_after = deadline
+        job_obj.save(update_fields=["extra_data", "dispatch_after"])
     ft_jobs = []
     for post_id in post_ids:
         post = models.Post.objects.get(pk=post_id)
@@ -311,9 +336,7 @@ def create_celery_tasks_for_post_patch(job_id, post_ids):
         | collect_and_schedule_removal.si(job_obj.pk).set(queue=queue)
     )
     task.stamp(job_id=str(job_obj.id))
-    transaction.on_commit(
-        partial(task.apply_async, link_error=error_handler.s(job_obj.pk).set(queue=queue))
-    )
+    transaction.on_commit(partial(publish_post_patch, job_obj, task, queue, claimed_extra))
 
 
 def claim_initial_retrieval(job_id, *, patch_job=False):
