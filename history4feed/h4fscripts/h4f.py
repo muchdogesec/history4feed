@@ -200,7 +200,7 @@ def extract_article_html(page: str, url: str) -> str:
         location.scheme == "https"
         and location.netloc == "www.f5.com"
         and re.fullmatch(
-            r"/labs/articles/(?:(?:threat-intelligence|cisotociso)/)?[a-z0-9]+(?:-[a-z0-9]+)+/?",
+            r"/labs/articles/(?:(?:threat-intelligence|cisotociso)/)?[a-z0-9]+(?:-+[a-z0-9]+)+/?",
             location.path,
         )
         and not summary_node.xpath(".//table//td")

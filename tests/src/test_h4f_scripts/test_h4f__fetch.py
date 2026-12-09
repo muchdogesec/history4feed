@@ -1251,6 +1251,7 @@ def test_cyble_recovers_list_when_summary_retains_consent_prompt():
     "path, matches, duplicate, restores",
     [
         ("/labs/articles/example-article", True, False, True),
+        ("/labs/articles/example--article", True, False, True),
         ("/labs/articles/threat-intelligence/example-article", True, False, True),
         ("/labs/articles/example-article", False, False, False),
         ("/labs/articles/example-article", True, True, False),
