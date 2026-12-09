@@ -192,6 +192,25 @@ def extract_article_html(page: str, url: str) -> str:
             if ads:
                 page = html.tostring(document, encoding="unicode")
 
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.esentire.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        sections = document.xpath(
+            '//div[contains(concat(" ", normalize-space(@class), " "), " BlogBodyV2__ContentLeft ")]'
+        )
+        if len(sections) == 1:
+            boilerplate = sections[0].xpath(
+                './/div[contains(concat(" ", normalize-space(@class), " "), " BlogBodyV2__GetStarted ")'
+                ' or contains(concat(" ", normalize-space(@class), " "), " BlogAuthorV2 ")]'
+            )
+            for section in boilerplate:
+                section.drop_tree()
+            if boilerplate:
+                page = html.tostring(document, encoding="unicode")
+
     summary = ReadabilityDocument(page, url=url).summary()
     summary_node = html.fragment_fromstring(summary, create_parent=True)
     summary_text = summary_node.text_content()

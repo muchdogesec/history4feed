@@ -1430,3 +1430,23 @@ def test_extract_article_html_preserves_cio_dive_deck_only_when_missing():
         contains_deck = f"<p>{deck}</p>" + body
         readability.return_value.summary.return_value = contains_deck
         assert extract_article_html(page, url) == contains_deck
+
+
+def test_extract_article_html_removes_esentire_blog_promotions_only():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    page = """
+    <html><body><div class="BlogBodyV2__ContentLeft">
+      <p>Publisher article body.</p><table><tr><td>Publisher data cell</td></tr></table>
+      <div class="BlogBodyV2__GetStarted"><p>Sales promotion.</p></div>
+      <div class="BlogAuthorV2"><p>Author biography.</p></div>
+    </div></body></html>
+    """
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<p>" + "Article text. " * 40 + "</p>"
+        extract_article_html(page, "https://www.esentire.com/blog/example-report")
+        cleaned = readability.call_args.args[0]
+        assert "Publisher article body." in cleaned and "Publisher data cell" in cleaned
+        assert "Sales promotion." not in cleaned and "Author biography." not in cleaned
+        extract_article_html(page, "https://example.org/blog/example-report")
+        assert readability.call_args.args[0] == page
