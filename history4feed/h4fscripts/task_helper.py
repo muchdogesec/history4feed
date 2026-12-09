@@ -54,6 +54,11 @@ def queue_lock(feed: models.Feed, job=None):
     return status
 
 
+def is_backfill_queue(queue):
+    """Recognize historical jobs already routed before a queue cutover."""
+    return bool(queue) and (queue == settings.BACKFILL_QUEUE or queue in settings.DRAINING_BACKFILL_QUEUES)
+
+
 def backfill_queue(extra_data):
     queue = settings.BACKFILL_QUEUE
     if queue and (
@@ -158,7 +163,7 @@ def publish_retrieval(job):
     task.stamp(job_id=str(job.id))
     task.apply_async(link_error=error_handler.s(job.id).set(queue=queue))
 
-    if queue and queue == settings.BACKFILL_QUEUE and job.dispatch_after is not None:
+    if is_backfill_queue(queue) and job.dispatch_after is not None:
         # The broker accepted the task. Allow time for the backfill queue to
         # drain before retrying, while keeping failed publishes on the short
         # deadline. A worker or newer dispatcher may already own the job.
@@ -307,7 +312,7 @@ def create_celery_tasks_for_post_patch(job_id, post_ids):
         return
     queue = job_obj.extra_data.get("worker_queue")
     claimed_extra = None
-    if queue and queue == settings.BACKFILL_QUEUE and job_obj.dispatch_after is not None:
+    if is_backfill_queue(queue) and job_obj.dispatch_after is not None:
         now = datetime.now(UTC)
         # Older outer deliveries can still be in Redis after the inner chain
         # was accepted. Give the chain time to start before sending it again.
@@ -356,8 +361,7 @@ def claim_initial_retrieval(job_id, *, patch_job=False):
                 if (
                     patch_job
                     and job.dispatch_after is not None
-                    and settings.BACKFILL_QUEUE
-                    and job.extra_data.get("worker_queue") == settings.BACKFILL_QUEUE
+                    and is_backfill_queue(job.extra_data.get("worker_queue"))
                     and "patch_post_ids" in job.extra_data
                 ):
                     # The database scheduler owns the next attempt. Old

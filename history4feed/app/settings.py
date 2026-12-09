@@ -18,6 +18,7 @@ H4F_DEFAULTS: dict[str, any] = {
     "CANCEL_JOBS_ON_WORKER_READY": True,
     "RESTARTABLE_DISCOVERY": False,
     "BACKFILL_QUEUE": None,
+    "DRAINING_BACKFILL_QUEUES": (),
     "CREATE_POSTS_MAX_LENGTH": 100, # maximum number of posts that can be created in a single request
 }
 
@@ -35,6 +36,7 @@ class History4FeedServerSettings(APISettings):
     CANCEL_JOBS_ON_WORKER_READY: bool
     RESTARTABLE_DISCOVERY: bool
     BACKFILL_QUEUE: str | None
+    DRAINING_BACKFILL_QUEUES: tuple[str, ...]
     CREATE_POSTS_MAX_LENGTH: int
     @property
     def user_settings(self):
