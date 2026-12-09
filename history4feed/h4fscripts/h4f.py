@@ -216,6 +216,24 @@ def extract_article_html(page: str, url: str) -> str:
     summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
     if (
+        summary_words == 0
+        and location.scheme == "https"
+        and location.netloc == "www.netcraft.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//main//section[@data-framer-name="Content"]'
+            '/div[@data-framer-name="Container"]/div[@data-framer-name="Content"]'
+            '/div[@data-framer-component-type="RichTextContainer"]'
+        )
+        if len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            if len(cleaned.text_content().split()) >= 60 and len(cleaned.xpath(".//p")) >= 2:
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
+    if (
         location.scheme == "https"
         and location.netloc == "www.ciodive.com"
         and re.fullmatch(r"/news/[a-z0-9-]+/[0-9]+/?", location.path)
