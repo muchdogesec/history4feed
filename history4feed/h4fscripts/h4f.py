@@ -400,11 +400,18 @@ def extract_article_html(page: str, url: str) -> str:
             article_items = {" ".join(item.text_content().split()) for item in cleaned.xpath(item_xpath)}
             summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(item_xpath)}
             body_text_xpath = f".//text()[not(ancestor::{list_item})]"
+            summary_text_nodes = summary_node.xpath(body_text_xpath)
+            if location.netloc == "cyble.com":
+                # Readability can retain an embedded consent prompt outside the article.
+                summary_text_nodes = summary_node.xpath(
+                    body_text_xpath + "[not(ancestor::p[normalize-space(.) = $prompt])]",
+                    prompt="Click here to accept Advertising cookies and load this content",
+                )
             if (
                 location.netloc not in {"www.zdnet.com", "threatlabs.netskope.com"}
                 and summary_items < article_items
                 and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
-                == " ".join(" ".join(summary_node.xpath(body_text_xpath)).split())
+                == " ".join(" ".join(summary_text_nodes).split())
             ):
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
