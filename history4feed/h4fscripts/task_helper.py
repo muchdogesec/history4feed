@@ -1,6 +1,9 @@
 import time
 from uuid import uuid4
 from functools import partial
+from hashlib import sha256
+import re
+from typing import Optional
 from celery import shared_task, Task as CeleryTask
 import celery
 from celery.result import ResultSet, AsyncResult
@@ -103,12 +106,19 @@ def new_job(
 
 def new_patch_posts_job(
     feed: models.Feed, posts: list[models.Post], include_remote_blogs=True,
-    *, historical_backfill=False
+    *, historical_backfill=False, expected_html_digests: Optional[dict[str, str]] = None
 ):
     extra_data = {
         "use_scrapfly_asp": feed.use_scrapfly_asp,
         "patch_post_ids": [str(post.id) for post in posts],
     }
+    if expected_html_digests:
+        if expected_html_digests.keys() - set(extra_data["patch_post_ids"]) or any(
+            not re.fullmatch(r"[a-f0-9]{64}", digest)
+            for digest in expected_html_digests.values()
+        ):
+            raise ValueError("Expected reviewed HTML digests for requested posts")
+        extra_data["expected_html_digests"] = expected_html_digests.copy()
     if historical_backfill:
         extra_data["historical_backfill"] = True
     backfill_queue(extra_data)
@@ -715,6 +725,11 @@ def retrieve_full_text(self, ftjob_pk):
             article, content_type, image_url = h4f.get_full_text_with_preview(
                 fulltext_job.post.link, use_scrapfly_asp=use_scrapfly_asp
             )
+            expected_html = fulltext_job.job.extra_data.get("expected_html_digests", {})
+            if expected_html:
+                digest = expected_html.get(str(fulltext_job.post_id))
+                if digest is not None and sha256(article.encode()).hexdigest() != digest:
+                    raise ValueError("Fetched HTML does not match the reviewed capture")
             fulltext_job.post.description = article
             fulltext_job.post.content_type = content_type
             fulltext_job.post.og_image_url = image_url

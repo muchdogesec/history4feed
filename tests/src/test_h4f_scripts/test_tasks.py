@@ -196,8 +196,10 @@ def test_job_queue_fail():
 
 
 @pytest.mark.django_db
-def test_new_patch_posts_job(feed_posts, django_capture_on_commit_callbacks):
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_new_patch_posts_job(feed_posts, django_capture_on_commit_callbacks, reviewed):
     feed, posts = feed_posts
+    digests = {str(posts[0].pk): "a" * 64} if reviewed else None
 
     with (
         patch(
@@ -215,8 +217,12 @@ def test_new_patch_posts_job(feed_posts, django_capture_on_commit_callbacks):
         ) as mock_queue_lock,
     ):
         with django_capture_on_commit_callbacks(execute=True):
-            job = new_patch_posts_job(feed, posts, include_remote_blogs=False)
+            job = new_patch_posts_job(
+                feed, posts, include_remote_blogs=False, expected_html_digests=digests
+            )
             mock_retrieve_full_text.assert_not_called()
+        job.refresh_from_db()
+        assert job.extra_data.get("expected_html_digests") == digests
         assert job.feed == feed
         mock_queue_lock.assert_called_once_with(feed, job)
         # assert job.state == models.JobState.RUNNING
@@ -846,6 +852,35 @@ def test_retrieve_full_text_success(mock_get_job, mock_get_full_text, mock_logge
     assert dummy_ftjob.post.is_full_text is True
     dummy_ftjob.save.assert_called_once()
     dummy_ftjob.post.save.assert_called_once()
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches):
+    from hashlib import sha256
+
+    article = "<p>Reviewed article</p>"
+    reviewed = article if matches else "<p>Different article</p>"
+    dummy_ftjob.post_id = 5
+    dummy_ftjob.post.description = "<p>Previously stored article</p>"
+    dummy_ftjob.is_cancelled.return_value = False
+    dummy_ftjob.job.extra_data = {
+        "use_scrapfly_asp": False,
+        "expected_html_digests": {"5": sha256(reviewed.encode()).hexdigest()},
+    }
+    with (
+        patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get", return_value=dummy_ftjob),
+        patch("history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview", return_value=(article, "text/html", None)),
+    ):
+        retrieve_full_text(dummy_ftjob.pk)
+
+    if matches:
+        assert dummy_ftjob.status == FullTextState.RETRIEVED
+        assert dummy_ftjob.post.description == article
+        dummy_ftjob.post.save.assert_called_once()
+    else:
+        assert dummy_ftjob.status == FullTextState.FAILED
+        assert dummy_ftjob.post.description == "<p>Previously stored article</p>"
+        dummy_ftjob.post.save.assert_not_called()
 
 
 @patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get")
