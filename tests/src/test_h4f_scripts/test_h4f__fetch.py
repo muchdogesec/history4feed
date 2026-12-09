@@ -646,6 +646,40 @@ def test_extract_article_html_recovers_list_and_table_roundup(dummy_url):
         readability.assert_called_with(article, url=dummy_url)
 
 
+def test_extract_article_html_preserves_abnormal_inline_insight_cards():
+    paragraphs = [
+        "The published article describes a first change in the operating environment.",
+        "The second paragraph explains how researchers observed the reported behavior.",
+        "The last paragraph provides context for interpreting the measurement results.",
+    ]
+    body = "".join(f"<p>{paragraph}</p>" for paragraph in paragraphs)
+    insight = "The inline card reports a separate measurement absent from the summary."
+    page = f"""
+        <main id="main-content">
+          <article>
+            <section><div role="button" data-key-insight="true"><p>{insight}</p></div></section>
+            <div>{body}<script>untrusted()</script></div>
+          </article>
+          <aside>Subscribe to our newsletter.</aside>
+        </main>
+    """
+    url = "https://abnormal.ai/blog/reviewed-example"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = body
+        capture = h4f.extract_article_html(page, url)
+        other = h4f.extract_article_html(page, "https://not-abnormal.ai/blog/reviewed-example")
+        ambiguous = h4f.extract_article_html(page.replace("</main>", "<article></article></main>"), url)
+        readability.return_value.summary.return_value = capture
+        complete = h4f.extract_article_html(page, url)
+
+    assert capture.count(insight) == 1
+    assert all(paragraph in capture for paragraph in paragraphs)
+    assert "Subscribe to our newsletter" not in capture
+    assert "untrusted()" not in capture
+    assert other == ambiguous == body
+    assert complete == capture
+
+
 def test_extract_article_html_recovers_human_publisher_body_from_short_summary():
     paragraph = "The publisher research report describes observations and defensive findings. " * 20
     page = f"""
