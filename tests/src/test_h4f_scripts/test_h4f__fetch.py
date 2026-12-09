@@ -1473,6 +1473,37 @@ def test_extract_article_html_recovers_netcraft_framer_body_when_summary_is_empt
             extract_article_html(page, "https://example.org/blog/example-report")
 
 
+def test_extract_article_html_preserves_missing_netcraft_self_linked_section_heading():
+    paragraphs = [
+        f"Section {i} contains the substantive publisher article content and a supporting explanation."
+        for i in range(6)
+    ]
+    intro = "".join(f"<p>{text}</p>" for text in paragraphs[:3])
+    middle = "".join(f"<p>{text}</p>" for text in paragraphs[3:])
+    heading = '<h2 id="article-section"><a href="#article-section">A separate section</a></h2>'
+    page = f"""
+    <main><section data-framer-name="Content">
+      <div data-framer-name="Container"><div data-framer-name="Content">
+        <div data-framer-component-type="RichTextContainer">
+          {intro}{heading}{middle}<script>untrusted()</script>
+        </div>
+      </div><aside>Related posts</aside></div>
+    </section></main>
+    """
+    url = "https://www.netcraft.com/blog/example-report"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = intro + middle
+        capture = h4f.extract_article_html(page, url)
+        assert capture.index(paragraphs[2]) < capture.index("A separate section") < capture.index(paragraphs[3])
+        assert "Related posts" not in capture and "untrusted()" not in capture
+        assert h4f.extract_article_html(page, "https://netcraft.example/blog/example-report") == intro + middle
+        assert h4f.extract_article_html(page.replace('href="#article-section"', 'href="#elsewhere"'), url) == intro + middle
+        readability.return_value.summary.return_value = intro
+        assert h4f.extract_article_html(page, url) == intro
+        readability.return_value.summary.return_value = intro + heading + middle
+        assert h4f.extract_article_html(page, url) == intro + heading + middle
+
+
 def test_extract_article_html_preserves_cio_dive_deck_only_when_missing():
     from history4feed.h4fscripts.h4f import extract_article_html
 

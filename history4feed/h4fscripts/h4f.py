@@ -243,8 +243,7 @@ def extract_article_html(page: str, url: str) -> str:
                 return html.tostring(cleaned, encoding="unicode")
 
     if (
-        summary_words == 0
-        and location.scheme == "https"
+        location.scheme == "https"
         and location.netloc == "www.netcraft.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
@@ -255,10 +254,30 @@ def extract_article_html(page: str, url: str) -> str:
             '/div[@data-framer-component-type="RichTextContainer"]'
         )
         if len(bodies) == 1:
-            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
-            if len(cleaned.text_content().split()) >= 60 and len(cleaned.xpath(".//p")) >= 2:
-                cleaned.make_links_absolute(url, resolve_base_href=False)
-                return html.tostring(cleaned, encoding="unicode")
+            article = bodies[0]
+            use_article = summary_words == 0
+            if not use_article:
+                linked_headings = {
+                    " ".join(heading.text_content().split())
+                    for heading in article.xpath('.//*[self::h2 or self::h3 or self::h4][@id]')
+                    if any(link.get("href") == "#" + heading.get("id") for link in heading.xpath("./a"))
+                }
+                normalized_summary = " ".join(summary_text.split())
+                if any(heading and heading not in normalized_summary for heading in linked_headings):
+                    article_paragraphs = {
+                        " ".join(p.text_content().split()) for p in article.xpath(".//p")
+                        if len(p.text_content().split()) >= 8
+                    }
+                    summary_paragraphs = {
+                        " ".join(p.text_content().split()) for p in summary_node.xpath(".//p")
+                    }
+                    matched = len(article_paragraphs & summary_paragraphs)
+                    use_article = matched >= 3 and matched * 4 >= len(article_paragraphs) * 3
+            if use_article:
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+                if len(cleaned.text_content().split()) >= 60 and len(cleaned.xpath(".//p")) >= 2:
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
 
     if (
         location.scheme == "https"
