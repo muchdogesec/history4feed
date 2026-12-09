@@ -514,6 +514,12 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if not summary_words and not summary_node.xpath(
+        ".//img[@src or @srcset] | .//video[@src] | .//audio[@src]"
+        " | .//source[@src or @srcset] | .//iframe[@src] | .//object[@data] | .//svg[*]"
+    ):
+        raise history4feedException("Article extraction produced an empty body")
+
     signup_cues = ("subscribe", "sign up", "stay in the loop", "newsletter", "delivered to your inbox")
     if summary_words >= 60 or not any(cue in summary_text.casefold() for cue in signup_cues):
         return summary

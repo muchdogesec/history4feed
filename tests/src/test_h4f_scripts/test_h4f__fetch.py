@@ -2,6 +2,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from requests import Response
 from history4feed.app.settings import History4FeedServerSettings
+from history4feed.h4fscripts import h4f
 from history4feed.h4fscripts.h4f import (
     fetch_page_with_retries,
     fetch_page,
@@ -355,6 +356,32 @@ def test_get_full_text_success(mock_summary, mock_fetch, mock_readability, dummy
     mock_fetch.assert_called_once_with(dummy_url, use_scrapfly_asp=use_scrapfly)
     mock_readability.assert_called_once_with("<html>Article</html>", url=dummy_url)
     mock_summary.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["<html><body></body></html>", "<html><body><p> &nbsp; </p></body></html>"],
+)
+def test_get_full_text_rejects_empty_article(summary):
+    url = "https://example.com/article"
+    with (
+        patch.object(h4f, "_fetch_article_page", return_value=((b"<html></html>", "text/html", url), False)),
+        patch.object(h4f, "ReadabilityDocument") as readability,
+    ):
+        readability.return_value.summary.return_value = summary
+        with pytest.raises(history4feedException, match="Article extraction produced an empty body"):
+            get_full_text(url, use_scrapfly_asp=False)
+
+
+def test_get_full_text_keeps_image_only_article():
+    url = "https://example.com/article"
+    summary = '<html><body><img src="https://example.com/article.png"></body></html>'
+    with (
+        patch.object(h4f, "_fetch_article_page", return_value=((b"<html></html>", "text/html", url), False)),
+        patch.object(h4f, "ReadabilityDocument") as readability,
+    ):
+        readability.return_value.summary.return_value = summary
+        assert get_full_text(url, use_scrapfly_asp=False) == (summary, "text/html")
 
 
 def test_get_full_text_with_preview_captures_original_head_using_final_article_url():
@@ -812,9 +839,16 @@ def test_extract_article_html_recovers_cisa_alert_from_empty_or_logo_summary(sum
         result = extract_article_html(page, url)
         assert prose in result
         assert 'href="https://www.cisa.gov/news-events/ics-advisories/icsa-25-352-01"' in result
-        assert extract_article_html(page, url.replace("www.cisa.gov", "example.org")) == summary
-        assert extract_article_html(page.replace(body, body * 2), url) == summary
-        assert extract_article_html(page.replace(prose, "<p>Short notice.</p>"), url) == summary
+        for unverified_page, unverified_url in (
+            (page, url.replace("www.cisa.gov", "example.org")),
+            (page.replace(body, body * 2), url),
+            (page.replace(prose, "<p>Short notice.</p>"), url),
+        ):
+            if summary:
+                assert extract_article_html(unverified_page, unverified_url) == summary
+            else:
+                with pytest.raises(history4feedException, match="Article extraction produced an empty body"):
+                    extract_article_html(unverified_page, unverified_url)
 
         actual_short_summary = "<p>Legitimate short description.</p>"
         readability.return_value.summary.return_value = actual_short_summary
