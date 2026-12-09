@@ -1270,3 +1270,56 @@ def test_running_recovery_requeues_marked_discovery_under_the_same_id(feed):
     assert "discovery_token" not in job.extra_data
     with pytest.raises(Ignore):
         retrieve_posts_from_links.run({"urls": [feed.url], "discovery_token": "old-delivery"}, job.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("queue", "outcome", "deferred"),
+    [
+        ("backfill", "accepted", True),
+        ("backfill", "failed", False),
+        ("backfill", "claimed", False),
+        ("backfill", "superseded", False),
+        (None, "accepted", False),
+    ],
+)
+def test_pending_retrieval_deadline_after_broker_publish(feed_posts, settings, queue, outcome, deferred):
+    from datetime import timedelta
+
+    from kombu.exceptions import OperationalError
+    from history4feed.h4fscripts.task_helper import publish_retrieval
+
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill",
+    }
+    feed, posts = feed_posts
+    now = dt.now(UTC)
+    short_deadline = now + timedelta(minutes=5)
+    job = Job.objects.create(
+        feed=feed,
+        dispatch_after=short_deadline,
+        extra_data={"patch_post_ids": [str(posts[0].pk)], "worker_queue": queue},
+    )
+
+    def send(**_):
+        if outcome == "failed":
+            raise OperationalError("broker unavailable")
+        if outcome == "claimed":
+            Job.objects.filter(pk=job.pk).update(state=models.JobState.RUNNING)
+        if outcome == "superseded":
+            Job.objects.filter(pk=job.pk).update(dispatch_after=short_deadline + timedelta(seconds=1))
+
+    with patch("celery.canvas.Signature.apply_async", side_effect=send) as apply:
+        if outcome == "failed":
+            with pytest.raises(OperationalError):
+                publish_retrieval(job)
+        else:
+            publish_retrieval(job)
+        apply.assert_called_once()
+    job.refresh_from_db()
+    if deferred:
+        assert job.dispatch_after >= now + timedelta(minutes=30)
+    elif outcome == "superseded":
+        assert job.dispatch_after == short_deadline + timedelta(seconds=1)
+    else:
+        assert job.dispatch_after == short_deadline

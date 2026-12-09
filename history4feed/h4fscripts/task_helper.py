@@ -27,6 +27,7 @@ from django.db.models import Q
 
 LOCK_EXPIRE = 60 * 60
 PUBLISH_RETRY_DELAY = timedelta(minutes=5)
+BACKFILL_PUBLISHED_RETRY_DELAY = timedelta(minutes=30)
 PUBLISH_BATCH_SIZE = 32
 DISCOVERY_SOFT_LIMIT = 840
 DISCOVERY_HARD_LIMIT = 900
@@ -154,6 +155,14 @@ def publish_retrieval(job):
         )
     task.stamp(job_id=str(job.id))
     task.apply_async(link_error=error_handler.s(job.id).set(queue=queue))
+
+    if queue and queue == settings.BACKFILL_QUEUE and job.dispatch_after is not None:
+        # The broker accepted the task. Allow time for the backfill queue to
+        # drain before retrying, while keeping failed publishes on the short
+        # deadline. A worker or newer dispatcher may already own the job.
+        models.Job.objects.filter(
+            pk=job.id, state=models.JobState.PENDING, dispatch_after=job.dispatch_after,
+        ).update(dispatch_after=datetime.now(UTC) + BACKFILL_PUBLISHED_RETRY_DELAY)
 
 
 @shared_task
