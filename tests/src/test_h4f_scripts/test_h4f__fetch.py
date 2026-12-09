@@ -646,6 +646,29 @@ def test_extract_article_html_recovers_list_and_table_roundup(dummy_url):
         readability.assert_called_with(article, url=dummy_url)
 
 
+@pytest.mark.parametrize("summary", ["<div></div>", "<p>Home Alerts Advisories</p>"])
+def test_extract_article_html_recovers_csa_article_from_short_summary(summary):
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    paragraph = "The advisory provides guidance for affected system administrators. " * 12
+    page = f"""
+    <nav>Site navigation</nav>
+    <main id="main-content">
+        <p>{paragraph}</p><a href="/related">Related</a>
+        <script>untrusted()</script>
+    </main>
+    """
+    url = "https://www.csa.gov.sg/alerts-and-advisories/alerts/al-2026-029/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = extract_article_html(page, url)
+
+    assert paragraph.strip() in result
+    assert 'href="https://www.csa.gov.sg/related"' in result
+    assert "Site navigation" not in result
+    assert "untrusted()" not in result
+
+
 def test_extract_article_html_recovers_ncsc_article_from_short_summary():
     from history4feed.h4fscripts.h4f import extract_article_html
 
