@@ -28,6 +28,8 @@ from django.db.models import Q
 LOCK_EXPIRE = 60 * 60
 PUBLISH_RETRY_DELAY = timedelta(minutes=5)
 BACKFILL_PUBLISHED_RETRY_DELAY = timedelta(minutes=30)
+HISTORICAL_PATCH_LOCK_DELAY = timedelta(minutes=1)
+HISTORICAL_PATCH_DEFERRED = object()
 PUBLISH_BATCH_SIZE = 32
 DISCOVERY_SOFT_LIMIT = 840
 DISCOVERY_HARD_LIMIT = 900
@@ -351,6 +353,23 @@ def claim_initial_retrieval(job_id, *, patch_job=False):
         if patch_job or job.dispatch_after is not None:
             owner = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
             if cache.get(get_lock_id(job.feed)) != owner and not queue_lock(job.feed, job):
+                if (
+                    patch_job
+                    and job.dispatch_after is not None
+                    and settings.BACKFILL_QUEUE
+                    and job.extra_data.get("worker_queue") == settings.BACKFILL_QUEUE
+                    and "patch_post_ids" in job.extra_data
+                ):
+                    # The database scheduler owns the next attempt. Old
+                    # inner deliveries must not extend its deadline.
+                    deadline = min(
+                        job.dispatch_after, datetime.now(UTC) + HISTORICAL_PATCH_LOCK_DELAY
+                    )
+                    if deadline != job.dispatch_after or "patch_publish_after" in job.extra_data:
+                        job.dispatch_after = deadline
+                        job.extra_data.pop("patch_publish_after", None)
+                        job.save(update_fields=["dispatch_after", "extra_data"])
+                    return HISTORICAL_PATCH_DEFERRED
                 if job.dispatch_after is not None:
                     job.dispatch_after = datetime.now(UTC) + PUBLISH_RETRY_DELAY
                     job.save(update_fields=["dispatch_after"])
@@ -372,6 +391,9 @@ def claim_initial_retrieval(job_id, *, patch_job=False):
 @shared_task(bind=True, default_retry_delay=10)
 def start_post_job(self: CeleryTask, job_id):
     job = claim_initial_retrieval(job_id, patch_job=True)
+    if job is HISTORICAL_PATCH_DEFERRED:
+        # A successful Celery result would advance the blocked chain.
+        raise Ignore()
     if job is False:
         return self.retry(max_retries=360)
     return job is not None

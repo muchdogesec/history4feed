@@ -1375,3 +1375,57 @@ def test_historical_patch_keeps_one_nested_dispatch_until_recovery(
         dispatch()
         assert publish.call_count == 2
     assert FulltextJob.objects.filter(job=job).count() == 1
+
+
+@pytest.mark.django_db
+def test_historical_patch_lock_uses_one_durable_recovery_deadline(
+    feed_posts, settings, django_capture_on_commit_callbacks
+):
+    from datetime import timedelta
+
+    from celery.exceptions import Ignore
+    from history4feed.h4fscripts import task_helper
+
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS, "BACKFILL_QUEUE": "backfill",
+    }
+    feed, posts = feed_posts
+    now = dt.now(UTC)
+    original_deadline = now + timedelta(minutes=30)
+    job = Job.objects.create(
+        feed=feed, state=models.JobState.PENDING, dispatch_after=original_deadline,
+        extra_data={
+            "worker_queue": "backfill",
+            "patch_post_ids": [str(posts[0].pk)],
+            "patch_publish_after": original_deadline.isoformat(),
+        },
+    )
+
+    with patch.object(task_helper, "queue_lock", return_value=False):
+        with pytest.raises(Ignore):
+            start_post_job.run(job.pk)
+        job.refresh_from_db()
+        deferred_deadline = job.dispatch_after
+        assert now < deferred_deadline < original_deadline
+        assert job.state == models.JobState.PENDING
+        assert "patch_publish_after" not in job.extra_data
+
+        with pytest.raises(Ignore):
+            start_post_job.run(job.pk)
+        job.refresh_from_db()
+        assert job.dispatch_after == deferred_deadline
+
+        job.dispatch_after = now - timedelta(seconds=1)
+        job.save(update_fields=["dispatch_after"])
+        with patch.object(task_helper, "publish_retrieval") as publish:
+            with django_capture_on_commit_callbacks(execute=True):
+                task_helper.recover_pending_retrieval_jobs.run()
+                task_helper.recover_pending_retrieval_jobs.run()
+            publish.assert_called_once()
+            assert publish.call_args.args[0].pk == job.pk
+
+    with patch.object(task_helper, "queue_lock", return_value=True):
+        assert start_post_job.run(job.pk) is True
+    job.refresh_from_db()
+    assert job.state == models.JobState.RUNNING
+    assert job.extra_data["fulltext_ready"] is True
