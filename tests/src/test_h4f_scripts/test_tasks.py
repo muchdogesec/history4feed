@@ -1119,6 +1119,53 @@ def test_recover_pending_retrieval_republishes_after_commit(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("queue", ["backfill", "old-backfill"])
+def test_pending_historical_patch_waits_for_another_feed_owner(
+    feed_posts, settings, queue, django_capture_on_commit_callbacks
+):
+    from datetime import timedelta
+    from history4feed.h4fscripts import task_helper
+
+    settings.CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+    }
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS,
+        "BACKFILL_QUEUE": "backfill",
+        "DRAINING_BACKFILL_QUEUES": ("old-backfill",),
+    }
+    feed, posts = feed_posts
+    now = dt.now(UTC)
+    owner = Job.objects.create(feed=feed, state=models.JobState.RUNNING)
+    waiting = Job.objects.create(
+        feed=feed,
+        dispatch_after=now - timedelta(seconds=1),
+        extra_data={"worker_queue": queue, "patch_post_ids": [str(posts[0].pk)]},
+    )
+    live = Job.objects.create(
+        feed=feed,
+        dispatch_after=now - timedelta(seconds=1),
+        extra_data={"use_feed_url_only": True},
+    )
+    assert task_helper.queue_lock(feed, owner)
+
+    with patch.object(task_helper, "publish_retrieval") as publish:
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_pending_retrieval_jobs.run()
+        publish.assert_called_once_with(live)
+        waiting.refresh_from_db()
+        assert waiting.state == models.JobState.PENDING
+        assert now < waiting.dispatch_after <= dt.now(UTC) + task_helper.HISTORICAL_PATCH_LOCK_DELAY
+
+        publish.reset_mock()
+        with django_capture_on_commit_callbacks(execute=True):
+            assert task_helper.remove_lock(owner)
+        with django_capture_on_commit_callbacks(execute=True):
+            recover_pending_retrieval_jobs.run()
+        publish.assert_called_once_with(waiting)
+
+
+@pytest.mark.django_db
 def test_retrieval_only_allows_one_initial_claim(feed_posts):
     from celery.exceptions import Ignore
 
