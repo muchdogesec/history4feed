@@ -179,9 +179,21 @@ def recover_pending_retrieval_jobs():
         jobs = (
             models.Job.objects.filter(state=models.JobState.PENDING, dispatch_after__lte=now)
             .select_for_update(skip_locked=True)
+            .prefetch_related("feed")
             .order_by("dispatch_after", "pk")[:PUBLISH_BATCH_SIZE]
         )
         for job in jobs:
+            if "patch_post_ids" in job.extra_data and is_backfill_queue(
+                job.extra_data.get("worker_queue")
+            ):
+                owner = cache.get(get_lock_id(job.feed))
+                expected = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
+                if owner is not None and owner != expected:
+                    # The lock-release callback can wake a successor earlier.
+                    # Recheck periodically if the owner disappears without releasing it.
+                    job.dispatch_after = now + HISTORICAL_PATCH_LOCK_DELAY
+                    job.save(update_fields=["dispatch_after"])
+                    continue
             job.dispatch_after = now + PUBLISH_RETRY_DELAY
             job.save(update_fields=["dispatch_after"])
             transaction.on_commit(lambda job=job: publish_retrieval(job), robust=True)
