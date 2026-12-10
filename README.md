@@ -72,10 +72,6 @@ You can access the Swagger UI for the API in a browser at: http://127.0.0.1:8002
 * [An up-to-date list of threat intel blogs that post cyber threat intelligence research](https://github.com/muchdogesec/awesome_threat_intel_blogs)
 * [Donate to the Wayback Machine](https://archive.org/donate)
 
-## Support
-
-[Minimal support provided via the DOGESEC community](https://community.dogesec.com/).
-
 ## License
 
 [Apache 2.0](/LICENSE).
