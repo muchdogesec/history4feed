@@ -18,7 +18,7 @@ from django.db.models import F
 from django.utils import timezone
 from django.db import transaction
 
-POST_DESCRIPTION_MAX_LENGTH = 4 * 1024 * 1024 # 4MiB
+POST_DESCRIPTION_MAX_LENGTH = 8 * 1024 * 1024
 FEED_DESCRIPTION_MAX_LENGTH = 10*1024 # 10KiB
 
 class JobState(models.TextChoices):

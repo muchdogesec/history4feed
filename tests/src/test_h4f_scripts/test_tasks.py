@@ -855,6 +855,31 @@ def test_retrieve_full_text_success(mock_get_job, mock_get_full_text, mock_logge
     dummy_ftjob.post.save.assert_called_once()
 
 
+@pytest.mark.django_db
+def test_retrieve_full_text_preserves_capture_with_large_inline_image(feed_posts):
+    feed, (post, _) = feed_posts
+    job = Job.objects.create(
+        feed=feed,
+        state=models.JobState.RUNNING,
+        extra_data={"use_scrapfly_asp": False},
+    )
+    fulltext_job = FulltextJob.objects.create(post=post, job=job, link=post.link)
+    encoded_image = "AAAA" * (1100 * 1024)
+    article = f'<p>Article text</p><img src="data:image/png;base64,{encoded_image}">'
+
+    with patch(
+        "history4feed.h4fscripts.task_helper.h4f.get_full_text_with_preview",
+        return_value=(article, "text/html", None),
+    ):
+        retrieve_full_text(fulltext_job.pk)
+
+    fulltext_job.refresh_from_db()
+    post.refresh_from_db()
+    assert fulltext_job.status == FullTextState.RETRIEVED
+    assert post.is_full_text is True
+    assert post.description == article
+
+
 @pytest.mark.parametrize("matches", [True, False])
 @pytest.mark.parametrize("source", ["direct", "archive", "syndicated"])
 def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches, source):
