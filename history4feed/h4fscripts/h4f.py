@@ -203,6 +203,29 @@ def remove_repeated_cisa_advisory_sections(document):
 
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
+    if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
+        document = html.document_fromstring(page, base_url=url)
+        canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
+        notice_type = "alert" if acsc_notice.group(1).lower() == "alert" else "advisories"
+        notices = document.xpath(
+            '//main//article[contains(concat(" ", normalize-space(@class), " "), $notice_class)'
+            ' and contains(concat(" ", normalize-space(@class), " "), " node--view-mode-full ")]',
+            notice_class=f" node--type-{notice_type} ",
+        )
+        if len(notices) == 1 and len(canonicals) == 1:
+            canonical = urlsplit(urljoin(url, canonicals[0]))
+            if canonical._replace(path=canonical.path.rstrip("/")) == location._replace(
+                path=location.path.rstrip("/"), query="", fragment=""
+            ):
+                notice = notices[0]
+                for element in notice.xpath(".//nav|.//aside|.//footer|.//form"):
+                    element.drop_tree()
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(notice)
+                if cleaned.xpath(".//p[normalize-space()]"):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
     if (
         location.scheme == "https"
         and location.netloc == "www.anthropic.com"
