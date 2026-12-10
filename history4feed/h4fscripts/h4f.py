@@ -204,6 +204,21 @@ def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     if (
         location.scheme == "https"
+        and location.netloc == "www.group-ib.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        bodies = document.xpath(
+            '//div[contains(concat(" ", normalize-space(@class), " "), " blog-post-content ")]'
+        )
+        if len(bodies) == 1 and bodies[0].xpath(".//p[normalize-space()]"):
+            # Readability can select a large indicator table and omit the article around it.
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            cleaned.make_links_absolute(url, resolve_base_href=False)
+            return html.tostring(cleaned, encoding="unicode")
+
+    if (
+        location.scheme == "https"
         and location.netloc == "www.bleepingcomputer.com"
         and re.fullmatch(r"/news/security/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
