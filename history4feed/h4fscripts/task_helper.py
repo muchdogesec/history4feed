@@ -824,7 +824,7 @@ def acsc_notice_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
 def sysdig_blog_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
     if feed_url != "https://www.sysdig.com/blog/rss.xml":
         return ()
-    origins = ("www.sysdig.com", "webflow.sysdig.com")
+    origins = ("www.sysdig.com", "webflow.sysdig.com", "sysdig.com")
     article = urlparse(article_url)
     if (
         article.scheme != "https"
