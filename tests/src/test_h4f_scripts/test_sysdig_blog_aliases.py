@@ -11,9 +11,15 @@ FEED_URL = "https://www.sysdig.com/blog/rss.xml"
 PATH = "/blog/bringing-oss-runtime-security-to-aws-falco-integration-with-aws-security-hub-cspm"
 CURRENT = "https://www.sysdig.com" + PATH
 MIRROR = "https://webflow.sysdig.com" + PATH
+LEGACY = "https://sysdig.com" + PATH
 
 
-@pytest.mark.parametrize(("incoming", "existing"), [(CURRENT, MIRROR), (MIRROR, CURRENT)])
+@pytest.mark.parametrize(("incoming", "existing"), [
+    (CURRENT, MIRROR),
+    (MIRROR, CURRENT),
+    (CURRENT, LEGACY),
+    (LEGACY, CURRENT),
+])
 def test_poll_reuses_a_sysdig_post_stored_on_either_host(incoming, existing):
     feed = MagicMock(spec=Feed, url=FEED_URL)
     job = MagicMock(spec=Job)
