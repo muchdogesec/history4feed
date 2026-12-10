@@ -205,6 +205,22 @@ def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     if (
         location.scheme == "https"
+        and location.netloc == "www.csa.gov.sg"
+        and re.fullmatch(r"/alerts-and-advisories/alerts/al-[0-9]{4}-[0-9]+/?", location.path)
+        and "Secure websites use HTTPS" in page
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        banners = document.xpath(
+            '//div[p[normalize-space()="Secure websites use HTTPS"]'
+            ' and article[contains(normalize-space(), "only on official, secure websites.")]]'
+        )
+        for banner in banners:
+            banner.drop_tree()
+        if banners:
+            page = html.tostring(document, encoding="unicode")
+
+    if (
+        location.scheme == "https"
         and location.netloc == "www.anthropic.com"
         and re.fullmatch(r"/research/working-papers/\d{4}-\d{2}/?", location.path)
     ):
