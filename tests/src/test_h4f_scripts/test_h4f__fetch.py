@@ -851,6 +851,29 @@ def test_extract_article_html_recovers_cisa_advisory_table_cells(path):
         assert extract_article_html(page, url) == table
 
 
+def test_extract_article_html_deduplicates_exact_cisa_accordion_sections():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    repeated = '<hr><h5>Product A</h5><div><p><a href="/a">Vendor notice</a></p></div>'
+    distinct = repeated.replace('href="/a"', 'href="/b"')
+    wrappers = "".join(
+        f'<div class="c-expandable-textbox icsa-etb"><div class="c-expandable-textbox__body2">{content}</div></div>'
+        for content in (repeated, repeated + distinct)
+    )
+    table = "<table><tr><td>Product</td><td>Supported versions</td></tr></table>"
+    page = f'<main><section class="l-full__main">{wrappers}{table}</section></main>'
+    url = "https://www.cisa.gov/news-events/ics-advisories/icsa-26-295-14"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<p>Advisory summary.</p>"
+        result = extract_article_html(page, url)
+        assert readability.call_args.args[0].count('href="/a"') == 1
+        assert result.count('href="https://www.cisa.gov/a"') == 1
+        assert result.count('href="https://www.cisa.gov/b"') == 1
+        assert table in result
+        extract_article_html(page, url.replace("www.cisa.gov", "example.org"))
+        assert readability.call_args.args[0].count('href="/a"') == 2
+
+
 @patch("history4feed.h4fscripts.h4f.requests.Session")
 def test_feed_fetch_direct_timeout_does_not_retry(mock_session, settings, dummy_url):
     from requests import ReadTimeout
