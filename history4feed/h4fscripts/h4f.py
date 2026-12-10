@@ -848,6 +848,24 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if not summary_words and location.scheme == "https" and location.netloc == "cert.pl":
+        advisory = re.fullmatch(r"/(?:en/)?posts/[0-9]{4}/[0-9]{2}/(CVE-[0-9]{4}-[0-9]{4,})/?", location.path)
+        if advisory:
+            document = html.document_fromstring(page, base_url=url)
+            bodies = document.xpath(
+                '//*[contains(concat(" ", normalize-space(@class), " "), " entry ")]'
+                '[./div[contains(concat(" ", normalize-space(@class), " "), " cve-metadata ")]/table]'
+            )
+            if len(bodies) == 1:
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+                metadata = " ".join(cleaned.xpath(
+                    './div[contains(concat(" ", normalize-space(@class), " "), " cve-metadata ")]/table//text()'
+                ))
+                identifiers = re.findall(r"\bCVE-[0-9]{4}-[0-9]{4,}\b", metadata, re.IGNORECASE)
+                if advisory[1] in {value.upper() for value in identifiers} and cleaned.xpath(".//p[normalize-space()]"):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
     if not summary_words and not summary_node.xpath(
         ".//img[@src or @srcset] | .//video[@src] | .//audio[@src]"
         " | .//source[@src or @srcset] | .//iframe[@src] | .//object[@data] | .//svg[*]"

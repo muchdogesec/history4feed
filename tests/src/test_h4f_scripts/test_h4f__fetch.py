@@ -1382,6 +1382,30 @@ def test_extract_article_html_restores_chainguard_article_link_list():
         assert extract_article_html(body, url.replace("/unchained/", "/about/")) == summary
 
 
+def test_extract_article_html_recovers_cert_polska_advisory_body():
+    from history4feed.h4fscripts.h4f import extract_article_html, history4feedException
+
+    url = "https://cert.pl/en/posts/2025/10/CVE-2025-9313/"
+    body = (
+        '<div class="main cell entry"><div class="cve-metadata">'
+        '<table><tr><td>Identifier</td><td>CVE-2025-9313</td></tr></table></div>'
+        '<h2>Summary</h2><p>The vendor released an update for affected users.</p></div>'
+    )
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<html><body></body></html>"
+        output = extract_article_html(f"<main>{body}</main>", url)
+        assert "<td>CVE-2025-9313</td>" in output
+        assert "<h2>Summary</h2>" in output
+        assert "The vendor released an update" in output
+        for invalid_body, invalid_url in (
+            (body + body, url),
+            (body.replace("CVE-2025-9313", "CVE-2025-9999"), url),
+            (body, url.replace("cert.pl", "example.org")),
+        ):
+            with pytest.raises(history4feedException, match="empty body"):
+                extract_article_html(f"<main>{invalid_body}</main>", invalid_url)
+
+
 def test_extract_article_html_recovers_threatpost_from_short_summary():
     from history4feed.h4fscripts.h4f import extract_article_html
 
