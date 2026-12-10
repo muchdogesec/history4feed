@@ -615,7 +615,38 @@ def collect_and_schedule_removal(sender, job_id):
 
 
 def remove_lock(job):
-    return change_retrieval_lock(job)
+    removed = change_retrieval_lock(job)
+    if removed and (settings.BACKFILL_QUEUE or settings.DRAINING_BACKFILL_QUEUES):
+        transaction.on_commit(partial(wake_next_historical_patch, job.feed_id), robust=True)
+    return removed
+
+
+def wake_next_historical_patch(feed_id):
+    queues = set(settings.DRAINING_BACKFILL_QUEUES)
+    if settings.BACKFILL_QUEUE:
+        queues.add(settings.BACKFILL_QUEUE)
+    if not queues:
+        return
+
+    now = datetime.now(UTC)
+    with transaction.atomic():
+        job = (
+            models.Job.objects.select_for_update(skip_locked=True)
+            .filter(
+                feed_id=feed_id,
+                state=models.JobState.PENDING,
+                dispatch_after__gt=now,
+                extra_data__worker_queue__in=queues,
+                extra_data__has_key="patch_post_ids",
+            )
+            .exclude(extra_data__has_key="patch_publish_after")
+            .order_by("dispatch_after", "pk")
+            .first()
+        )
+        if job is not None:
+            # Let the periodic scheduler claim and publish the pending job.
+            job.dispatch_after = now
+            job.save(update_fields=["dispatch_after"])
 
 
 def change_retrieval_lock(job, *, timeout=None):

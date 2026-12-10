@@ -1436,3 +1436,57 @@ def test_historical_patch_lock_uses_one_durable_recovery_deadline(
     job.refresh_from_db()
     assert job.state == models.JobState.RUNNING
     assert job.extra_data["fulltext_ready"] is True
+
+
+@pytest.mark.django_db
+def test_released_feed_makes_one_unpublished_historical_patch_due(
+    feeds, settings, django_capture_on_commit_callbacks
+):
+    from datetime import timedelta
+
+    from history4feed.h4fscripts import task_helper
+
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS,
+        "BACKFILL_QUEUE": "backfill",
+        "DRAINING_BACKFILL_QUEUES": ("old-backfill",),
+    }
+    feed, other_feed, _ = feeds
+    now = dt.now(UTC)
+    deadline = now + timedelta(minutes=30)
+    owner = Job.objects.create(feed=feed, state=models.JobState.SUCCESS)
+
+    def pending(queue, minutes, *, target=feed, **extra):
+        return Job.objects.create(
+            feed=target,
+            state=models.JobState.PENDING,
+            dispatch_after=deadline + timedelta(minutes=minutes),
+            extra_data={"worker_queue": queue, "patch_post_ids": [], **extra},
+        )
+
+    published = pending("old-backfill", -3, patch_publish_after=deadline.isoformat())
+    live = pending("celery", -2)
+    other = pending("old-backfill", -1, target=other_feed)
+    first = pending("old-backfill", 0)
+    second = pending("backfill", 1)
+
+    with patch.object(task_helper, "change_retrieval_lock", return_value=False):
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            assert not remove_lock(owner)
+        assert not callbacks
+
+    with (
+        patch.object(task_helper, "change_retrieval_lock", return_value=True),
+        patch.object(task_helper, "publish_retrieval") as publish,
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            assert remove_lock(owner)
+            first.refresh_from_db()
+            assert first.dispatch_after == deadline
+        publish.assert_not_called()
+
+    first.refresh_from_db()
+    assert now <= first.dispatch_after <= dt.now(UTC)
+    for untouched, offset in ((published, -3), (live, -2), (other, -1), (second, 1)):
+        untouched.refresh_from_db()
+        assert untouched.dispatch_after == deadline + timedelta(minutes=offset)
