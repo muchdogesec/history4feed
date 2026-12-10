@@ -774,6 +774,32 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
     return parsed_feed, all_posts, error
 
 
+_CERT_FR_ORIGINS = ("cert.cyber.gouv.fr", "www.cert.cyber.gouv.fr", "www.cert.ssi.gouv.fr")
+
+
+def cert_fr_cti_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
+    feed = urlparse(feed_url)
+    if (
+        feed.scheme != "https"
+        or feed.netloc not in _CERT_FR_ORIGINS
+        or feed.path.rstrip("/") != "/cti/feed"
+    ):
+        return ()
+    article = urlparse(article_url)
+    if (
+        article.scheme != "https"
+        or article.netloc not in _CERT_FR_ORIGINS
+        or article.params
+        or article.query
+        or article.fragment
+    ):
+        return ()
+    path = article.path.rstrip("/")
+    if not re.fullmatch(r"/cti/CERTFR-\d{4}-CTI-\d{3}", path):
+        return ()
+    return tuple(f"https://{origin}{path}{suffix}" for origin in _CERT_FR_ORIGINS for suffix in ("/", ""))
+
+
 def add_post_to_db(
     db_feed: models.Feed,
     job: models.Job,
@@ -791,6 +817,11 @@ def add_post_to_db(
     categories = post_dict.categories
     del post_dict.categories
     try:
+        # The publisher retained CTI reference numbers through two site moves.
+        # Keep the existing post ID and its graph when the RSS hostname changes.
+        aliases = cert_fr_cti_aliases(db_feed.url, post_dict.link)
+        if aliases and models.Post.objects.filter(feed=db_feed, link__in=aliases).exists():
+            return None
         post, created = models.Post.objects.get_or_create(
             defaults=post_dict.__dict__, feed=db_feed, link=post_dict.link
         )
