@@ -202,17 +202,22 @@ def remove_repeated_cisa_advisory_sections(document):
 
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    article_container = {
+        "www.group-ib.com": "blog-post-content",
+        "sysdig.com": "wp-block-post-content",
+    }.get(location.netloc)
     if (
         location.scheme == "https"
-        and location.netloc == "www.group-ib.com"
+        and article_container
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
     ):
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(
-            '//div[contains(concat(" ", normalize-space(@class), " "), " blog-post-content ")]'
+            '//div[contains(concat(" ", normalize-space(@class), " "), $article_class)]',
+            article_class=f" {article_container} ",
         )
         if len(bodies) == 1 and bodies[0].xpath(".//p[normalize-space()]"):
-            # Readability can select a large indicator table and omit the article around it.
+            # Preserve the publisher's article when generic extraction selects another page block.
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
             cleaned.make_links_absolute(url, resolve_base_href=False)
             return html.tostring(cleaned, encoding="unicode")
