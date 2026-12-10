@@ -421,6 +421,7 @@ def start_job(self, job_id):
     if job is False:
         return self.retry(max_retries=360)
     feed = job.feed
+    token = job.extra_data.get("discovery_token")
     try:
         if (
             feed.feed_type == models.FeedType.SEARCH_INDEX
@@ -433,10 +434,12 @@ def start_job(self, job_id):
             urls = wayback_helpers.get_wayback_urls(
                 feed.url, job.earliest_item_requested, job.latest_item_requested
             )
-        if token := job.extra_data.get("discovery_token"):
+        if token:
             return {"urls": urls, "discovery_token": token}
         return urls
     except BaseException as e:
+        if token and isinstance(e, SoftTimeLimitExceeded):
+            defer_timed_out_discovery(job.id, token)
         job.update_state(models.JobState.FAILED)
         job.info = str(e)
         job.save(update_fields=["info"])
@@ -452,6 +455,16 @@ def get_discovery_job(job_id, token):
     ):
         raise Ignore()
     return job
+
+
+def defer_timed_out_discovery(job_id, token):
+    with transaction.atomic():
+        job = get_discovery_job(job_id, token)
+        # Fence this delivery and let the existing scheduler apply the retry limit.
+        job.extra_data.pop("discovery_token")
+        job.dispatch_after = datetime.now(UTC)
+        job.save(update_fields=["extra_data", "dispatch_after"])
+    raise Ignore() from None
 
 
 def run_restartable_discovery(task, urls, job_id, token):
@@ -509,7 +522,11 @@ def run_restartable_discovery(task, urls, job_id, token):
 @shared_task(bind=True, soft_time_limit=DISCOVERY_SOFT_LIMIT, time_limit=DISCOVERY_HARD_LIMIT)
 def retrieve_posts_from_links(self, urls, job_id):
     if isinstance(urls, dict):
-        return run_restartable_discovery(self, urls["urls"], job_id, urls["discovery_token"])
+        token = urls["discovery_token"]
+        try:
+            return run_restartable_discovery(self, urls["urls"], job_id, token)
+        except SoftTimeLimitExceeded:
+            defer_timed_out_discovery(job_id, token)
     job = models.Job.objects.get(pk=job_id)
     queue = job.extra_data.get("worker_queue")
     callback = collect_and_schedule_removal.si(job_id).set(queue=queue)
@@ -768,6 +785,8 @@ def retrieve_posts_from_url(url, db_feed: models.Feed, job: models.Job):
             )
             back_off_seconds *= 1.2
         except BaseException as e:
+            if options.get("restartable_discovery") and isinstance(e, SoftTimeLimitExceeded):
+                raise
             logger.error(e, exc_info=True)
             error = e
             break

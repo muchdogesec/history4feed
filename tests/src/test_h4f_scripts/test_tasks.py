@@ -1352,6 +1352,84 @@ def test_running_recovery_requeues_marked_discovery_under_the_same_id(feed):
 
 
 @pytest.mark.django_db
+def test_discovery_soft_timeout_resumes_only_unfinished_sources(feed_posts):
+    from datetime import timedelta
+    from celery.exceptions import Ignore, SoftTimeLimitExceeded
+
+    feed, posts = feed_posts
+    second_url = "https://example.com/archived-feed/"
+    sources = [
+        {"link": feed.url, "state": "completed", "posts_added": 1},
+        {"link": second_url, "state": "queued", "posts_added": 0},
+    ]
+    job = Job.objects.create(
+        feed=feed, state=models.JobState.RUNNING,
+        dispatch_after=dt.now(UTC) + timedelta(minutes=2),
+        extra_data={
+            "restartable_discovery": True, "discovery_token": "old-delivery",
+            "feed_urls": sources, "use_feed_url_only": False,
+        },
+    )
+    FulltextJob.objects.create(job=job, post=posts[0], link=posts[0].link)
+    old_delivery = {"urls": [feed.url, second_url], "discovery_token": "old-delivery"}
+    with patch(
+        "history4feed.h4fscripts.task_helper.h4f.fetch_page_with_retries",
+        side_effect=SoftTimeLimitExceeded,
+    ) as fetch:
+        with pytest.raises(Ignore):
+            retrieve_posts_from_links.run(old_delivery, job.pk)
+        fetch.assert_called_once_with(second_url)
+
+    job.refresh_from_db()
+    assert job.state == models.JobState.RUNNING
+    assert job.dispatch_after <= dt.now(UTC)
+    assert job.extra_data["feed_urls"] == sources
+    assert "discovery_token" not in job.extra_data
+
+    recover_running_retrieval_jobs.run()
+    job.refresh_from_db()
+    assert job.state == models.JobState.PENDING
+    assert job.extra_data["discovery_recovery_attempts"] == 1
+    assert list(job.fulltext_jobs.values_list("post_id", flat=True)) == [posts[0].pk]
+
+    with patch("history4feed.h4fscripts.task_helper.queue_lock", return_value=True):
+        new_delivery = start_job.run(job.pk)
+    assert new_delivery["discovery_token"] != old_delivery["discovery_token"]
+    with (
+        patch("history4feed.h4fscripts.task_helper.retrieve_posts_from_url", return_value=({}, [posts[1]], None)) as fetch,
+        patch.object(retrieve_posts_from_links, "replace"),
+    ):
+        retrieve_posts_from_links.run(new_delivery, job.pk)
+        assert fetch.call_count == 1 and fetch.call_args.args[0] == second_url
+
+    job.refresh_from_db()
+    assert job.extra_data["fulltext_ready"] is True
+    assert set(job.fulltext_jobs.values_list("post_id", flat=True)) == {posts[0].pk, posts[1].pk}
+
+
+@pytest.mark.django_db
+def test_restartable_initial_discovery_timeout_is_due_for_recovery(feed):
+    from datetime import timedelta
+    from celery.exceptions import Ignore, SoftTimeLimitExceeded
+
+    job = Job.objects.create(
+        feed=feed, dispatch_after=dt.now(UTC) - timedelta(seconds=1),
+        extra_data={"restartable_discovery": True, "use_feed_url_only": False},
+    )
+    with (
+        patch("history4feed.h4fscripts.task_helper.queue_lock", return_value=True),
+        patch("history4feed.h4fscripts.task_helper.wayback_helpers.get_wayback_urls", side_effect=SoftTimeLimitExceeded),
+        pytest.raises(Ignore),
+    ):
+        start_job.run(job.pk)
+
+    job.refresh_from_db()
+    assert job.state == models.JobState.RUNNING
+    assert job.dispatch_after <= dt.now(UTC)
+    assert "discovery_token" not in job.extra_data
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("queue", "outcome", "deferred"),
     [
