@@ -207,6 +207,7 @@ def extract_article_html(page: str, url: str) -> str:
         "sysdig.com": ("wp-block-post-content", "blog"),
         "www.security.com": ("blog-post-page__content", "threat-intelligence"),
         "www.bitsight.com": ("node--type-blog", "blog"),
+        "www.bluevoyant.com": ("contentWithSidebar__main", "blog"),
         "www.cybereason.com": ("cr-mln__blog-post--body", "blog"),
     }.get(location.netloc, (None, None))
     if (
@@ -224,6 +225,13 @@ def extract_article_html(page: str, url: str) -> str:
         if location.netloc == "www.bitsight.com":
             # The Drupal teaser cards share the content type but only the full node owns the article.
             bodies = [body for body in bodies if "node--view-mode-full" in body.classes]
+        if location.netloc == "www.bluevoyant.com":
+            bodies = [
+                body for body in bodies
+                if body.xpath("ancestor::main") and body.xpath(
+                    './/div[contains(concat(" ", normalize-space(@class), " "), " rte ")]//p[normalize-space()]'
+                )
+            ]
         if len(bodies) == 1:
             body = bodies[0]
             if location.netloc == "www.security.com":
