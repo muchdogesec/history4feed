@@ -207,6 +207,7 @@ def extract_article_html(page: str, url: str) -> str:
         "sysdig.com": ("wp-block-post-content", "blog"),
         "www.security.com": ("blog-post-page__content", "threat-intelligence"),
         "www.bitsight.com": ("node--type-blog", "blog"),
+        "www.cybereason.com": ("cr-mln__blog-post--body", "blog"),
     }.get(location.netloc, (None, None))
     if (
         location.scheme == "https"
