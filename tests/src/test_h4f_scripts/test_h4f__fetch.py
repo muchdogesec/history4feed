@@ -1579,6 +1579,7 @@ def test_reviewed_archive_uses_fixed_snapshot_and_original_publisher_url():
     ):
         response = get.return_value.__enter__.return_value
         response.status_code = 200
+        response.headers = {"Content-Type": "text/html"}
         response.iter_content.return_value = [page]
         assert h4f.get_reviewed_archive_text(link, timestamp) == (page.decode(), "text/html", None)
 
@@ -1599,6 +1600,36 @@ def test_reviewed_archive_refuses_a_redirect():
         with pytest.raises(h4f.HTTPFetchError):
             h4f.get_reviewed_archive_text("https://publisher.example/article", "20261202075031")
         response.iter_content.assert_not_called()
+
+
+def test_reviewed_archive_preserves_pdf_from_extensionless_publisher_url():
+    from base64 import b64decode
+
+    from lxml import html
+
+    article = b"%PDF-1.7\nExample source report\n%%EOF\n"
+    with patch.object(h4f.requests, "get") as get, patch.object(h4f, "extract_article_html") as extract:
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.headers = {"Content-Type": "application/pdf; charset=binary"}
+        response.iter_content.return_value = [article[:8], article[8:]]
+        capture, content_type, image = h4f.get_reviewed_archive_text(
+            "https://publisher.example/articles/report", "20261202075031"
+        )
+    assert content_type == "application/pdf"
+    assert image is None
+    assert b64decode(html.fromstring(capture).xpath('//body[@id="readabilityBody"]/text()')[0]) == article
+    extract.assert_not_called()
+
+
+def test_reviewed_archive_rejects_an_invalid_pdf_response():
+    with patch.object(h4f.requests, "get") as get:
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.headers = {"Content-Type": "application/pdf"}
+        response.iter_content.return_value = [b"<html>Unavailable</html>"]
+        with pytest.raises(ValueError, match="PDF header or end marker"):
+            h4f.get_reviewed_archive_text("https://publisher.example/articles/report", "20261202075031")
 
 
 def test_extract_article_html_recovers_netcraft_framer_body_when_summary_is_empty():

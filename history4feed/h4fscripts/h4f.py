@@ -1,3 +1,4 @@
+from base64 import b64encode
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC
@@ -976,7 +977,7 @@ def get_reviewed_syndicated_text(original_url):
 
 
 def get_reviewed_archive_text(link, timestamp):
-    """Read a specific, reviewed Internet Archive snapshot of the original page."""
+    """Capture a specific, reviewed Internet Archive snapshot of the publisher URL."""
     location = urlsplit(link)
     if (
         not re.fullmatch(r"[0-9]{14}", timestamp)
@@ -993,10 +994,16 @@ def get_reviewed_archive_text(link, timestamp):
     with requests.get(archive_url, timeout=(3, 10), allow_redirects=False, stream=True) as response:
         if response.status_code != 200:
             raise HTTPFetchError(archive_url, response.status_code, response.reason)
+        media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         for chunk in response.iter_content(chunk_size=64_000):
             page.extend(chunk)
             if len(page) > size_limit:
                 raise ValueError("Reviewed archive response exceeds the size limit")
+    if media_type == "application/pdf":
+        if not page.startswith(b"%PDF-") or b"%%EOF" not in page[-4096:]:
+            raise ValueError("Reviewed archive PDF lacks a PDF header or end marker")
+        payload = b64encode(page).decode("ascii")
+        return f'<html><body id="readabilityBody">{payload}</body></html>', media_type, None
     article = extract_article_html(page.decode(errors="replace"), link)
     return article, "text/html", publisher_og_image(bytes(page), link)
 

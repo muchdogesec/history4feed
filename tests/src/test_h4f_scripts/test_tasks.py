@@ -881,11 +881,15 @@ def test_retrieve_full_text_preserves_capture_with_large_inline_image(feed_posts
 
 
 @pytest.mark.parametrize("matches", [True, False])
-@pytest.mark.parametrize("source", ["direct", "archive", "syndicated"])
+@pytest.mark.parametrize("source", ["direct", "archive", "archive_pdf", "syndicated"])
 def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matches, source):
     from hashlib import sha256
 
-    article = "<p>Reviewed article</p>"
+    content_type = "application/pdf" if source == "archive_pdf" else "text/html"
+    article = (
+        '<body id="readabilityBody">JVBERi0xLjcKJSVFT0YK</body>'
+        if source == "archive_pdf" else "<p>Reviewed article</p>"
+    )
     reviewed = article if matches else "<p>Different article</p>"
     dummy_ftjob.post_id = 5
     dummy_ftjob.post.description = "<p>Previously stored article</p>"
@@ -895,20 +899,21 @@ def test_retrieve_full_text_checks_reviewed_html_before_saving(dummy_ftjob, matc
         "expected_html_digests": {"5": sha256(reviewed.encode()).hexdigest()},
     }
     fetch_method = "get_full_text_with_preview"
-    if source == "archive":
+    if source in ("archive", "archive_pdf"):
         dummy_ftjob.job.extra_data["reviewed_archive_timestamps"] = {"5": "20261202075031"}
         fetch_method = "get_reviewed_archive_text"
     elif source == "syndicated":
         fetch_method = "get_reviewed_syndicated_text"
     with (
         patch("history4feed.h4fscripts.task_helper.models.FulltextJob.objects.get", return_value=dummy_ftjob),
-        patch(f"history4feed.h4fscripts.task_helper.h4f.{fetch_method}", return_value=(article, "text/html", None)),
+        patch(f"history4feed.h4fscripts.task_helper.h4f.{fetch_method}", return_value=(article, content_type, None)),
     ):
         retrieve_full_text(dummy_ftjob.pk)
 
     if matches:
         assert dummy_ftjob.status == FullTextState.RETRIEVED
         assert dummy_ftjob.post.description == article
+        assert dummy_ftjob.post.content_type == content_type
         dummy_ftjob.post.save.assert_called_once()
     else:
         assert dummy_ftjob.status == FullTextState.FAILED
