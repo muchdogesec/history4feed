@@ -800,6 +800,27 @@ def cert_fr_cti_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
     return tuple(f"https://{origin}{path}{suffix}" for origin in _CERT_FR_ORIGINS for suffix in ("/", ""))
 
 
+def acsc_notice_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
+    feed = urlparse(feed_url)
+    article = urlparse(article_url)
+    kind = {"/rss/alerts": "alert", "/rss/advisories": "advisory"}.get(feed.path.rstrip("/"))
+    if (
+        not kind
+        or (feed.scheme, feed.netloc) != ("https", "www.cyber.gov.au")
+        or (article.scheme, article.netloc) != ("https", "www.cyber.gov.au")
+        or article.params
+        or article.query
+        or article.fragment
+    ):
+        return ()
+    path = article.path.rstrip("/")
+    prefix, _, slug = path.rpartition("/")
+    prefixes = (f"/{kind}", "/about-us/view-all-content/alerts-and-advisories")
+    if prefix not in prefixes or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", slug):
+        return ()
+    return tuple(f"https://www.cyber.gov.au{prefix}/{slug}{suffix}" for prefix in prefixes for suffix in ("/", ""))
+
+
 def add_post_to_db(
     db_feed: models.Feed,
     job: models.Job,
@@ -817,9 +838,8 @@ def add_post_to_db(
     categories = post_dict.categories
     del post_dict.categories
     try:
-        # The publisher retained CTI reference numbers through two site moves.
-        # Keep the existing post ID and its graph when the RSS hostname changes.
-        aliases = cert_fr_cti_aliases(db_feed.url, post_dict.link)
+        # Preserve the existing post ID when a known publisher changes its notice URL.
+        aliases = cert_fr_cti_aliases(db_feed.url, post_dict.link) or acsc_notice_aliases(db_feed.url, post_dict.link)
         if aliases and models.Post.objects.filter(feed=db_feed, link__in=aliases).exists():
             return None
         post, created = models.Post.objects.get_or_create(
