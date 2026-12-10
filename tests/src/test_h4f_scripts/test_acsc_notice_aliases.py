@@ -37,6 +37,8 @@ def test_acsc_aliases_leave_distinct_article_types_and_other_publishers_separate
     advisory = f"{ORIGIN}/advisory/notice-2026"
     assert alert in acsc_notice_aliases(alerts, LEGACY)
     assert advisory in acsc_notice_aliases(advisories, LEGACY)
+    mixed_case = f"{ORIGIN}/alert/Notice-2026"
+    assert LEGACY.replace("notice-2026", "Notice-2026") in acsc_notice_aliases(alerts, mixed_case)
     assert not acsc_notice_aliases(alerts, advisory)
     assert not acsc_notice_aliases(advisories, alert)
     assert not acsc_notice_aliases(alerts, LEGACY + "/attachment.pdf")

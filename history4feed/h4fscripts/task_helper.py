@@ -816,7 +816,7 @@ def acsc_notice_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
     path = article.path.rstrip("/")
     prefix, _, slug = path.rpartition("/")
     prefixes = (f"/{kind}", "/about-us/view-all-content/alerts-and-advisories")
-    if prefix not in prefixes or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+    if prefix not in prefixes or not re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", slug):
         return ()
     return tuple(f"https://www.cyber.gov.au{prefix}/{slug}{suffix}" for prefix in prefixes for suffix in ("/", ""))
 
