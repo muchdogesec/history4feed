@@ -241,6 +241,7 @@ def extract_article_html(page: str, url: str) -> str:
         "www.bluevoyant.com": ("contentWithSidebar__main", "blog"),
         "www.cybereason.com": ("cr-mln__blog-post--body", "blog"),
         "www.sophos.com": ("blog-content__body", "en-us/blog"),
+        "blog.google": ("article-container__content", "threat-analysis-group"),
     }.get(location.netloc, (None, None))
     if (
         location.scheme == "https"
@@ -259,6 +260,8 @@ def extract_article_html(page: str, url: str) -> str:
             bodies = [body for body in bodies if "node--view-mode-full" in body.classes]
         if location.netloc == "www.sophos.com":
             bodies = [body for body in bodies if body.xpath("ancestor::main")]
+        if location.netloc == "blog.google":
+            bodies = [body for body in bodies if body.xpath("ancestor::article[ancestor::main]")]
         if location.netloc == "www.bluevoyant.com":
             bodies = [
                 body for body in bodies
