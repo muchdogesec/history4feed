@@ -203,6 +203,36 @@ def remove_repeated_cisa_advisory_sections(document):
 
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.anthropic.com"
+        and re.fullmatch(r"/research/working-papers/\d{4}-\d{2}/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        papers = document.xpath(
+            '//main//article[.//section[h2[normalize-space()="Abstract"]]'
+            '//p[normalize-space()]]'
+        )
+        if len(papers) == 1:
+            paper = papers[0]
+            publication_path = location.path.rstrip("/") + "/"
+            pdfs = [
+                urlsplit(urljoin(url, link))
+                for link in paper.xpath(".//a[@href]/@href")
+            ]
+            if any(
+                link.scheme == "https"
+                and link.netloc == location.netloc
+                and link.path.startswith(publication_path)
+                and link.path.endswith(".pdf")
+                for link in pdfs
+            ):
+                # Readability can select the sidebar and drop the abstract and PDF.
+                cleaner = Cleaner(style=True, safe_attrs_only=True)
+                cleaned = cleaner.clean_html(paper)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     article_container, route = {
         "www.group-ib.com": ("blog-post-content", "blog"),
         "sysdig.com": ("wp-block-post-content", "blog"),
