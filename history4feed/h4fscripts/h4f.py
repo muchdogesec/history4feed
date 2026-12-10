@@ -921,7 +921,16 @@ def extract_article_html(page: str, url: str) -> str:
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
 
-    if not summary_words and not summary_node.xpath(
+    amberwolf_footer_only = (
+        location.scheme == "https"
+        and location.netloc == "blog.amberwolf.com"
+        and re.fullmatch(r"/blog/[0-9]{4}/[a-z]+/[a-z0-9-]+/?", location.path)
+        and re.fullmatch(
+            r"Copyright AmberWolf [0-9]{4}(?:-[0-9]{4})?",
+            " ".join(summary_text.split()),
+        )
+    )
+    if (not summary_words or amberwolf_footer_only) and not summary_node.xpath(
         ".//img[@src or @srcset] | .//video[@src] | .//audio[@src]"
         " | .//source[@src or @srcset] | .//iframe[@src] | .//object[@data] | .//svg[*]"
     ):
