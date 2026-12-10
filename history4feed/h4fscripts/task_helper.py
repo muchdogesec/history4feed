@@ -821,6 +821,24 @@ def acsc_notice_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
     return tuple(f"https://www.cyber.gov.au{prefix}/{slug}{suffix}" for prefix in prefixes for suffix in ("/", ""))
 
 
+def sysdig_blog_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
+    if feed_url != "https://www.sysdig.com/blog/rss.xml":
+        return ()
+    origins = ("www.sysdig.com", "webflow.sysdig.com")
+    article = urlparse(article_url)
+    if (
+        article.scheme != "https"
+        or article.netloc not in origins
+        or article.params
+        or article.query
+        or article.fragment
+        or not re.fullmatch(r"/blog/[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/?", article.path)
+    ):
+        return ()
+    path = article.path.rstrip("/")
+    return tuple(f"https://{origin}{path}{suffix}" for origin in origins for suffix in ("", "/"))
+
+
 def add_post_to_db(
     db_feed: models.Feed,
     job: models.Job,
@@ -838,8 +856,12 @@ def add_post_to_db(
     categories = post_dict.categories
     del post_dict.categories
     try:
-        # Preserve the existing post ID when a known publisher changes its notice URL.
-        aliases = cert_fr_cti_aliases(db_feed.url, post_dict.link) or acsc_notice_aliases(db_feed.url, post_dict.link)
+        # Preserve the existing post ID when a known publisher changes its article URL.
+        aliases = (
+            cert_fr_cti_aliases(db_feed.url, post_dict.link)
+            or acsc_notice_aliases(db_feed.url, post_dict.link)
+            or sysdig_blog_aliases(db_feed.url, post_dict.link)
+        )
         if aliases and models.Post.objects.filter(feed=db_feed, link__in=aliases).exists():
             return None
         post, created = models.Post.objects.get_or_create(
