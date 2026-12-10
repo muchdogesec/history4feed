@@ -1079,6 +1079,25 @@ def test_extract_article_html_preserves_unlinked_cyble_article_lists():
         assert extract_article_html(page, url.replace("cyble.com", "example.org")) == summary
 
 
+
+def test_extract_article_html_preserves_cyble_list_when_readability_merges_items():
+    paragraph = "<p>The article describes the service and its deployment options.</p>"
+    summary = f"<div>{paragraph}<ul><li>Starter Standard</li></ul></div>"
+    article = (
+        f'<article class="cbp-article">{paragraph}'
+        "<ul><li>Starter</li><li>Standard</li><li>Enterprise</li></ul></article>"
+    )
+    url = "https://cyble.com/blog/service-announcement/"
+    with patch.object(h4f.ReadabilityDocument, "summary", return_value=summary):
+        assert "<li>Enterprise</li>" in h4f.extract_article_html(article, url)
+        assert h4f.extract_article_html(article.replace("Standard", "Premium"), url) == summary
+        assert h4f.extract_article_html(article.replace("deployment options", "supported integrations"), url) == summary
+
+    summary_with_link = summary.replace("Standard", '<a href="/unmatched">Standard</a>')
+    with patch.object(h4f.ReadabilityDocument, "summary", return_value=summary_with_link):
+        assert h4f.extract_article_html(article, url) == summary_with_link
+
+
 def test_extract_article_html_recovers_truncated_brandefense_body():
     from history4feed.h4fscripts.h4f import extract_article_html
 
