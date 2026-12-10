@@ -1362,6 +1362,26 @@ def test_extract_article_html_restores_chainguard_images_on_matching_text():
         assert extract_article_html(page, url) == readability.return_value.summary.return_value
 
 
+def test_extract_article_html_restores_chainguard_article_link_list():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://www.chainguard.dev/unchained/container-migration-guide"
+    paragraphs = "".join(
+        f"<p>Paragraph {i} contains enough distinct article words for a stable comparison fixture.</p>"
+        for i in range(3)
+    )
+    links = '<ul><li><p><a href="/guide">Distribution guide</a></p></li></ul>'
+    body = f'<div class="richtext">{paragraphs}{links}</div>'
+    summary = f"<div>{paragraphs}</div>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = extract_article_html(f"<main>{body}</main>", url)
+        assert '<a href="https://www.chainguard.dev/guide">Distribution guide</a>' in result
+        assert extract_article_html(f"<main>{body}{body}</main>", url) == summary
+        assert extract_article_html(body.replace("distinct article", "changed source"), url) == summary
+        assert extract_article_html(body, url.replace("/unchained/", "/about/")) == summary
+
+
 def test_extract_article_html_recovers_threatpost_from_short_summary():
     from history4feed.h4fscripts.h4f import extract_article_html
 
