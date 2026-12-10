@@ -538,6 +538,8 @@ def extract_article_html(page: str, url: str) -> str:
                 " ".join(paragraph.text_content().split()) for paragraph in cleaned.xpath(".//p")
             }
             structure = ".//h2|.//h3|.//h4|.//h5|.//h6|.//figcaption"
+            if location.netloc == "www.chainguard.dev":
+                structure += "|.//li[a or p/a]"
             article_blocks = Counter(" ".join(node.text_content().split()) for node in cleaned.xpath(structure))
             summary_blocks = Counter(" ".join(node.text_content().split()) for node in summary_node.xpath(structure))
             if len(paragraphs) >= 3 and paragraphs <= article_paragraphs:
