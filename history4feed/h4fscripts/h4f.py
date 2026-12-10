@@ -229,6 +229,7 @@ def extract_article_html(page: str, url: str) -> str:
                 for chrome in body.xpath(
                     './header[contains(concat(" ", normalize-space(@class), " "), " blog-post-page__header ")]'
                     ' | ./aside[contains(concat(" ", normalize-space(@class), " "), " about-author ")]'
+                    ' | ./div[contains(concat(" ", normalize-space(@class), " "), " blog-post-page__recommended ")]'
                 ):
                     chrome.drop_tree()
             if body.xpath(".//p[normalize-space()]"):

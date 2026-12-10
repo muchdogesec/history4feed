@@ -17,6 +17,7 @@ def test_symantec_preserves_both_rich_text_sections_and_media():
           <h2>Analysis</h2><p>The second section links to <a href="/source">supporting material</a>.</p>
         </div>
         <aside class="about-author"><p>Author biography</p></aside>
+        <div class="blog-post-page__recommended"><h3>Recommended reading</h3></div>
       </div>
     """
     captured = html.fromstring(extract_article_html(page, "https://www.security.com/threat-intelligence/incident-report"))
@@ -26,3 +27,4 @@ def test_symantec_preserves_both_rich_text_sections_and_media():
     assert captured.xpath(".//a/@href") == ["https://www.security.com/source"]
     assert "Publisher header" not in captured.text_content()
     assert "Author biography" not in captured.text_content()
+    assert "Recommended reading" not in captured.text_content()
