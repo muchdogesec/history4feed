@@ -540,9 +540,16 @@ def extract_article_html(page: str, url: str) -> str:
             structure = ".//h2|.//h3|.//h4|.//h5|.//h6|.//figcaption"
             article_blocks = Counter(" ".join(node.text_content().split()) for node in cleaned.xpath(structure))
             summary_blocks = Counter(" ".join(node.text_content().split()) for node in summary_node.xpath(structure))
-            if len(paragraphs) >= 3 and paragraphs <= article_paragraphs and article_blocks - summary_blocks:
-                cleaned.make_links_absolute(url, resolve_base_href=False)
-                return html.tostring(cleaned, encoding="unicode")
+            if len(paragraphs) >= 3 and paragraphs <= article_paragraphs:
+                missing_blocks = article_blocks - summary_blocks
+                missing_images = False
+                if location.netloc == "www.chainguard.dev":
+                    article_images = Counter(urljoin(url, src) for src in cleaned.xpath(".//img/@src") if src.strip())
+                    summary_images = Counter(urljoin(url, src) for src in summary_node.xpath(".//img/@src") if src.strip())
+                    missing_images = bool(article_images - summary_images) and not (summary_images - article_images)
+                if missing_blocks or missing_images:
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
 
     if (
         location.scheme == "https"
