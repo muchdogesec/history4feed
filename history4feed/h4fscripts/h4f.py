@@ -206,6 +206,7 @@ def extract_article_html(page: str, url: str) -> str:
         "www.group-ib.com": ("blog-post-content", "blog"),
         "sysdig.com": ("wp-block-post-content", "blog"),
         "www.security.com": ("blog-post-page__content", "threat-intelligence"),
+        "www.bitsight.com": ("node--type-blog", "blog"),
     }.get(location.netloc, (None, None))
     if (
         location.scheme == "https"
@@ -214,9 +215,14 @@ def extract_article_html(page: str, url: str) -> str:
     ):
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(
-            '//div[contains(concat(" ", normalize-space(@class), " "), $article_class)]',
+            '//*[local-name()=$article_tag]'
+            '[contains(concat(" ", normalize-space(@class), " "), $article_class)]',
+            article_tag="article" if location.netloc == "www.bitsight.com" else "div",
             article_class=f" {article_container} ",
         )
+        if location.netloc == "www.bitsight.com":
+            # The Drupal teaser cards share the content type but only the full node owns the article.
+            bodies = [body for body in bodies if "node--view-mode-full" in body.classes]
         if len(bodies) == 1:
             body = bodies[0]
             if location.netloc == "www.security.com":
