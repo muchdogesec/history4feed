@@ -1165,6 +1165,12 @@ def test_extract_article_html_removes_bleeping_computer_article_ads_before_reada
     article = (
         '<article><div class="articleBody"><h2>Editorial section</h2>'
         '<div class="fl_ad"><h2>Advertisement heading</h2><p>Advertisement text</p></div>'
+        '<div class="article-callout"><div class="article-body">'
+        '<a class="article-link" href="https://vendor.example/event?utm_source=BleepingComputer'
+        '&amp;utm_medium=paid_media">Paid event CTA</a></div></div>'
+        '<div class="article-callout"><div class="article-body">'
+        '<a class="article-link" href="https://vendor.example/report?utm_source=BleepingComputer">'
+        'Editorial report link</a></div></div>'
         'Text following the advertisement.<p>More reporting.</p></div></article>'
     )
     page = '<div class="fl_ad">Outside article</div>' + article
@@ -1174,6 +1180,8 @@ def test_extract_article_html_removes_bleeping_computer_article_ads_before_reada
         cleaned = readability.call_args.args[0]
         assert "Advertisement heading" not in cleaned
         assert "Advertisement text" not in cleaned
+        assert "Paid event CTA" not in cleaned
+        assert "Editorial report link" in cleaned
         assert "Editorial section" in cleaned
         assert "Text following the advertisement." in cleaned
         assert "Outside article" in cleaned
