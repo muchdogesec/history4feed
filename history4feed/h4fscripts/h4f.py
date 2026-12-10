@@ -172,6 +172,34 @@ def list_item_text_counts(node):
     )
 
 
+def remove_repeated_cisa_advisory_sections(document):
+    bodies = document.xpath(
+        '//main//*[contains(concat(" ", normalize-space(@class), " "), " icsa-etb ")]'
+        '/*[contains(concat(" ", normalize-space(@class), " "), " c-expandable-textbox__body2 ")]'
+    )
+    seen = set()
+    removed = False
+    for body in bodies:
+        sections = []
+        for child in body:
+            if not sections or child.tag == "hr":
+                sections.append([])
+            sections[-1].append(child)
+        for section in sections:
+            if len(section) < 3 or [child.tag for child in section[:2]] != ["hr", "h5"]:
+                continue
+            # Match the complete block so identical prose with different links or
+            # other markup remains associated with its original heading.
+            key = tuple(html.tostring(child, with_tail=False) for child in section)
+            if key in seen:
+                for child in section:
+                    child.drop_tree()
+                removed = True
+            else:
+                seen.add(key)
+    return removed
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     if (
@@ -210,6 +238,20 @@ def extract_article_html(page: str, url: str) -> str:
                 section.drop_tree()
             if boilerplate:
                 page = html.tostring(document, encoding="unicode")
+
+    cisa_advisory = (
+        location.scheme == "https"
+        and location.netloc == "www.cisa.gov"
+        and re.fullmatch(
+            r"/news-events/(?:ics-advisories/icsa|ics-medical-advisories/icsma)"
+            r"-[0-9]{2}-[0-9]{3}-[0-9]{2}/?",
+            location.path,
+        )
+    )
+    if cisa_advisory and "c-expandable-textbox__body2" in page:
+        document = html.document_fromstring(page, base_url=url)
+        if remove_repeated_cisa_advisory_sections(document):
+            page = html.tostring(document, encoding="unicode")
 
     summary = ReadabilityDocument(page, url=url).summary()
     summary_node = html.fragment_fromstring(summary, create_parent=True)
@@ -378,15 +420,7 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
-    if (
-        location.scheme == "https"
-        and location.netloc == "www.cisa.gov"
-        and re.fullmatch(
-            r"/news-events/(?:ics-advisories/icsa|ics-medical-advisories/icsma)"
-            r"-[0-9]{2}-[0-9]{3}-[0-9]{2}/?",
-            location.path,
-        )
-    ):
+    if cisa_advisory:
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(
             '//main//*[contains(concat(" ", normalize-space(@class), " "), " l-full__main ")]'
