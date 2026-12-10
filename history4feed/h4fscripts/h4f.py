@@ -202,25 +202,34 @@ def remove_repeated_cisa_advisory_sections(document):
 
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
-    article_container = {
-        "www.group-ib.com": "blog-post-content",
-        "sysdig.com": "wp-block-post-content",
-    }.get(location.netloc)
+    article_container, route = {
+        "www.group-ib.com": ("blog-post-content", "blog"),
+        "sysdig.com": ("wp-block-post-content", "blog"),
+        "www.security.com": ("blog-post-page__content", "threat-intelligence"),
+    }.get(location.netloc, (None, None))
     if (
         location.scheme == "https"
         and article_container
-        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
+        and re.fullmatch(rf"/{route}/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
     ):
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(
             '//div[contains(concat(" ", normalize-space(@class), " "), $article_class)]',
             article_class=f" {article_container} ",
         )
-        if len(bodies) == 1 and bodies[0].xpath(".//p[normalize-space()]"):
-            # Preserve the publisher's article when generic extraction selects another page block.
-            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
-            cleaned.make_links_absolute(url, resolve_base_href=False)
-            return html.tostring(cleaned, encoding="unicode")
+        if len(bodies) == 1:
+            body = bodies[0]
+            if location.netloc == "www.security.com":
+                for chrome in body.xpath(
+                    './header[contains(concat(" ", normalize-space(@class), " "), " blog-post-page__header ")]'
+                    ' | ./aside[contains(concat(" ", normalize-space(@class), " "), " about-author ")]'
+                ):
+                    chrome.drop_tree()
+            if body.xpath(".//p[normalize-space()]"):
+                # Preserve the publisher's article when generic extraction selects another page block.
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
 
     if (
         location.scheme == "https"
