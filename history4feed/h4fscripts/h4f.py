@@ -577,6 +577,7 @@ def extract_article_html(page: str, url: str) -> str:
             item_xpath = f".//{list_item}"
             article_items = {" ".join(item.text_content().split()) for item in cleaned.xpath(item_xpath)}
             summary_items = {" ".join(item.text_content().split()) for item in summary_node.xpath(item_xpath)}
+            missing_list_content = summary_items < article_items
             body_text_xpath = f".//text()[not(ancestor::{list_item})]"
             summary_text_nodes = summary_node.xpath(body_text_xpath)
             if location.netloc == "cyble.com":
@@ -585,9 +586,22 @@ def extract_article_html(page: str, url: str) -> str:
                     body_text_xpath + "[not(ancestor::p[normalize-space(.) = $prompt])]",
                     prompt="Click here to accept Advertising cookies and load this content",
                 )
+                if not missing_list_content:
+                    # Readability can merge adjacent list items while retaining their words.
+                    list_text = ".//text()[ancestor::li]"
+                    body_words = " ".join(cleaned.xpath(list_text)).split()
+                    captured_words = " ".join(summary_node.xpath(list_text)).split()
+                    body_stream = iter(body_words)
+                    refs = ".//a/@href | .//img/@src"
+                    missing_list_content = (
+                        0 < len(captured_words) < len(body_words)
+                        and all(word in body_stream for word in captured_words)
+                        and {urljoin(url, ref) for ref in summary_node.xpath(refs)}
+                        <= {urljoin(url, ref) for ref in cleaned.xpath(refs)}
+                    )
             if (
                 location.netloc not in {"www.zdnet.com", "threatlabs.netskope.com"}
-                and summary_items < article_items
+                and missing_list_content
                 and " ".join(" ".join(cleaned.xpath(body_text_xpath)).split())
                 == " ".join(" ".join(summary_text_nodes).split())
             ):
