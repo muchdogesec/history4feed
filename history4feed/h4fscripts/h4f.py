@@ -26,7 +26,7 @@ from .exceptions import (
     ScrapflyError,
 )
 import fake_useragent
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 from celery.exceptions import SoftTimeLimitExceeded
 
 
@@ -215,6 +215,24 @@ def extract_article_html(page: str, url: str) -> str:
             ads = bodies[0].xpath(
                 './/div[contains(concat(" ", normalize-space(@class), " "), " fl_ad ")]'
             )
+            for callout in bodies[0].xpath(
+                './/div[contains(concat(" ", normalize-space(@class), " "), " article-callout ")]'
+            ):
+                links = callout.xpath(
+                    './div[contains(concat(" ", normalize-space(@class), " "), " article-body ")]'
+                    '/a[contains(concat(" ", normalize-space(@class), " "), " article-link ")]/@href'
+                )
+                if len(links) != 1:
+                    continue
+                try:
+                    campaign = parse_qs(urlsplit(links[0]).query)
+                except ValueError:
+                    continue
+                if (
+                    campaign.get("utm_source") == ["BleepingComputer"]
+                    and campaign.get("utm_medium") == ["paid_media"]
+                ):
+                    ads.append(callout)
             for ad in ads:
                 ad.drop_tree()
             if ads:
