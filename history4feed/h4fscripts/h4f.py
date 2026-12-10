@@ -251,7 +251,7 @@ def extract_article_html(page: str, url: str) -> str:
     if (
         location.scheme == "https"
         and location.netloc == "www.bleepingcomputer.com"
-        and re.fullmatch(r"/news/security/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+        and re.fullmatch(r"/news/(?:security|microsoft)/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
         document = html.document_fromstring(page, base_url=url)
         bodies = document.xpath(
@@ -281,7 +281,17 @@ def extract_article_html(page: str, url: str) -> str:
                     ads.append(callout)
             for ad in ads:
                 ad.drop_tree()
-            if ads:
+            body = bodies[0]
+            if (
+                location.path.startswith("/news/microsoft/")
+                and body.xpath(".//table[.//td]")
+                and body.xpath(".//p[normalize-space() and not(ancestor::table)]")
+            ):
+                # Microsoft patch roundups use data tables that Readability can flatten.
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+            if ads and location.path.startswith("/news/security/"):
                 page = html.tostring(document, encoding="unicode")
 
     if (

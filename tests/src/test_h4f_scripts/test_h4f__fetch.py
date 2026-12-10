@@ -1195,6 +1195,39 @@ def test_extract_article_html_removes_bleeping_computer_article_ads_before_reada
             assert readability.call_args.args[0] == other_page
 
 
+def test_extract_article_html_preserves_bleeping_computer_microsoft_tables():
+    from lxml import html
+
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://www.bleepingcomputer.com/news/microsoft/example-patch-roundup/"
+    prose = "<p>These are the updates released this month.</p>"
+    table = '<table><tr><td><a href="/news/microsoft/example-update/">Update</a></td></tr></table>'
+    body = f'<article><div class="articleBody">{prose}{table}<div class="fl_ad">Ad text</div></div></article>'
+    page = f'<aside><table><tr><td>Outside the article</td></tr></table></aside>{body}'
+    summary = "<div>Flattened publisher summary</div>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        result = html.fromstring(extract_article_html(page, url))
+        assert result.xpath(".//table//td//text()") == ["Update"]
+        assert result.xpath(".//table//a/@href") == [
+            "https://www.bleepingcomputer.com/news/microsoft/example-update/"
+        ]
+        assert "These are the updates" in result.text_content()
+        assert "Outside the article" not in result.text_content()
+        assert "Ad text" not in result.text_content()
+        readability.assert_not_called()
+
+        for fallback_page, fallback_url in (
+            (page.replace(table, ""), url),
+            (page.replace(prose, ""), url),
+            (body + body, url),
+            (page, url.replace("/microsoft/", "/security/")),
+            (page, url.replace("www.bleepingcomputer.com", "example.com")),
+        ):
+            assert extract_article_html(fallback_page, fallback_url) == summary
+
+
 def test_extract_article_html_restores_security_boulevard_table_with_matching_prose():
     from lxml import html
 
