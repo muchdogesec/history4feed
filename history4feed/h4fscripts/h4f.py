@@ -754,6 +754,36 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        not summary_words
+        and location.scheme == "https"
+        and location.netloc == "risky.biz"
+        and re.fullmatch(r"/[A-Z]+[0-9]+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        episodes = document.xpath(
+            '//main//div[contains(concat(" ", normalize-space(@class), " "), " post-content ")]'
+            '[./h2[contains(concat(" ", normalize-space(@class), " "), " post-title ")]]'
+            '[./div[contains(concat(" ", normalize-space(@class), " "), " custom-audio-player ")]'
+            '//audio[@src or source[@src]]]'
+        )
+        if len(episodes) == 1:
+            episode = episodes[0]
+            introduction = episode.xpath(
+                './p[not(@class)] | ./ul[not(@class)] | ./ol[not(@class)]'
+            )
+            if any(len(node.text_content().split()) >= 10 for node in introduction):
+                notes = html.Element("section")
+                blocks = episode.xpath(
+                    './h2[contains(concat(" ", normalize-space(@class), " "), " post-title ")]'
+                    ' | ./p[not(@class)] | ./ul[not(@class)] | ./ol[not(@class)]'
+                    ' | ./article/*[self::h3 or self::p or self::ul or self::ol]'
+                )
+                notes.extend(blocks)
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(notes)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     if not summary_words and not summary_node.xpath(
         ".//img[@src or @srcset] | .//video[@src] | .//audio[@src]"
         " | .//source[@src or @srcset] | .//iframe[@src] | .//object[@data] | .//svg[*]"

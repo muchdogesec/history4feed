@@ -728,6 +728,39 @@ def test_extract_article_html_recovers_netscout_asert_article_from_empty_summary
     assert "untrusted()" not in result
 
 
+def test_extract_article_html_recovers_risky_business_episode_notes_from_empty_summary():
+    description = "In this episode the hosts discuss incident response and recovery for enterprise teams."
+    page = f"""
+    <nav>Site navigation</nav>
+    <main><div class="feed post-content">
+        <h2 class="post-title">Example episode</h2>
+        <p class="small">Publisher furniture</p>
+        <p>{description}</p>
+        <div class="custom-audio-player"><audio><source src="/episode.mp3"></audio></div>
+        <article><div class="sponsor-block">Sponsor block</div><h3>Show notes</h3>
+            <p><a href="/related">Related reporting</a></p>
+        </article>
+    </div></main>
+    """
+    url = "https://risky.biz/RBNEWS625/"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<div></div>"
+        capture = h4f.extract_article_html(page, url)
+        with pytest.raises(history4feedException, match="Article extraction produced an empty body"):
+            h4f.extract_article_html(page, "https://example.org/RBNEWS625/")
+        with pytest.raises(history4feedException, match="Article extraction produced an empty body"):
+            h4f.extract_article_html(page.replace("<audio>", "<div>"), url)
+        readability.return_value.summary.return_value = "<p>Existing extracted notes</p>"
+        assert h4f.extract_article_html(page, url) == "<p>Existing extracted notes</p>"
+
+    assert description in capture
+    assert "Example episode" in capture
+    assert 'href="https://risky.biz/related"' in capture
+    assert "Site navigation" not in capture
+    assert "Publisher furniture" not in capture
+    assert "Sponsor block" not in capture
+
+
 @pytest.mark.parametrize("summary", ["<div></div>", "<p>Home Alerts Advisories</p>"])
 def test_extract_article_html_recovers_csa_article_from_short_summary(summary):
     from history4feed.h4fscripts.h4f import extract_article_html
