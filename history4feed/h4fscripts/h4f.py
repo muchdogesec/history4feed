@@ -383,6 +383,18 @@ def extract_article_html(page: str, url: str) -> str:
             ]
         if len(bodies) == 1:
             body = bodies[0]
+            if location.netloc == "www.bluevoyant.com":
+                # The publisher stores its syntax-highlighted examples in editor textareas.
+                for editor in body.xpath(
+                    './/div[contains(concat(" ", normalize-space(@class), " "), " -codeSyntaxHighlighted ")]'
+                    '/div/textarea[starts-with(@id, "myCodeEditor-")]'
+                ):
+                    code_block = html.Element("pre")
+                    code = html.Element("code")
+                    code.text = editor.text_content()
+                    code_block.append(code)
+                    code_block.tail = editor.tail
+                    editor.getparent().replace(editor, code_block)
             if location.netloc == "www.security.com":
                 for chrome in body.xpath(
                     './header[contains(concat(" ", normalize-space(@class), " "), " blog-post-page__header ")]'
