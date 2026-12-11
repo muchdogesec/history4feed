@@ -1228,17 +1228,29 @@ def test_repeat_patch_dispatch_reuses_fulltext_rows(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(("saved_queue", "backfill_queue", "resume_queue"), [
+    ("old-backfill", "backfill", "backfill"),
+    ("backfill", "backfill", "backfill"),
+    ("old-backfill", None, "old-backfill"),
+    (None, "backfill", None),
+    ("celery", "backfill", "celery"),
+])
 def test_recovery_republishes_committed_fulltext_manifest(
-    feed_posts, django_capture_on_commit_callbacks
+    feed_posts, django_capture_on_commit_callbacks, settings, saved_queue, backfill_queue, resume_queue
 ):
     from datetime import timedelta
 
+    settings.HISTORY4FEED_SETTINGS = {
+        **settings.HISTORY4FEED_SETTINGS,
+        "BACKFILL_QUEUE": backfill_queue,
+        "DRAINING_BACKFILL_QUEUES": ("old-backfill",),
+    }
     feed, posts = feed_posts
     job = Job.objects.create(
         feed=feed,
         state=models.JobState.RUNNING,
         dispatch_after=dt.now(UTC) - timedelta(seconds=1),
-        extra_data={"fulltext_ready": True, "worker_queue": "backfill"},
+        extra_data={"fulltext_ready": True, "worker_queue": saved_queue},
     )
     finished = FulltextJob.objects.create(job=job, post=posts[0], status=FullTextState.RETRIEVED)
     interrupted = FulltextJob.objects.create(
@@ -1250,12 +1262,15 @@ def test_recovery_republishes_committed_fulltext_manifest(
         with django_capture_on_commit_callbacks(execute=True):
             recover_running_retrieval_jobs.run()
             publish.assert_not_called()
-        publish.assert_called_once_with((str(job.id),), queue="backfill")
+        publish.assert_called_once_with((str(job.id),), queue=resume_queue)
 
     with patch.object(resume_fulltext_retrieval, "replace") as replace:
         resume_fulltext_retrieval.run(job.id)
     chain = replace.call_args.args[0]
     assert [task.args for task in chain.tasks] == [(interrupted.pk,), (job.id,)]
+    assert all(task.options["queue"] == resume_queue for task in chain.tasks)
+    job.refresh_from_db()
+    assert job.extra_data["worker_queue"] == saved_queue
     finished.refresh_from_db()
     assert finished.status == FullTextState.RETRIEVED
 

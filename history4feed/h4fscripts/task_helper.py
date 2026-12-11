@@ -59,6 +59,13 @@ def is_backfill_queue(queue):
     return bool(queue) and (queue == settings.BACKFILL_QUEUE or queue in settings.DRAINING_BACKFILL_QUEUES)
 
 
+def fulltext_resume_queue(job):
+    queue = job.extra_data.get("worker_queue")
+    if queue in settings.DRAINING_BACKFILL_QUEUES and settings.BACKFILL_QUEUE:
+        return settings.BACKFILL_QUEUE
+    return queue
+
+
 def backfill_queue(extra_data):
     queue = settings.BACKFILL_QUEUE
     if queue and (
@@ -250,7 +257,7 @@ def recover_running_retrieval_jobs():
 
             job.dispatch_after = now + fulltext_recovery_delay()
             job.save(update_fields=["dispatch_after", "extra_data"])
-            resume_options = {"queue": job.extra_data.get("worker_queue")}
+            resume_options = {"queue": fulltext_resume_queue(job)}
             if generation := job.extra_data.get("initial_index_generation"):
                 resume_options["headers"] = {INITIAL_INDEX_GENERATION_HEADER: generation}
             transaction.on_commit(
@@ -283,7 +290,7 @@ def resume_fulltext_retrieval(self, job_id, generation=0):
             job.dispatch_after = datetime.now(UTC) + fulltext_recovery_delay()
             job.save(update_fields=["extra_data", "dispatch_after"])
 
-    queue = job.extra_data.get("worker_queue")
+    queue = fulltext_resume_queue(job)
     unfinished = job.fulltext_jobs.filter(status=models.FullTextState.RETRIEVING)
     available = unfinished.filter(
         Q(worker_deadline__isnull=True) | Q(worker_deadline__lte=datetime.now(UTC))
