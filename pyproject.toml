@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "history4feed"
-version = "1.2.97"
+version = "1.2.98"
 authors = [
   { name = "dogesec" }
 ]
