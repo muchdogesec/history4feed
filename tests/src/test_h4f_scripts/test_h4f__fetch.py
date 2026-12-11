@@ -1544,6 +1544,36 @@ def test_extract_article_html_recovers_f5_table(path, matches, duplicate, restor
         assert result == summary
 
 
+@pytest.mark.parametrize("case", ["restore", "unrelated", "duplicate", "already_present"])
+def test_extract_article_html_restores_f5_action_callout(case):
+    paragraphs = "".join(
+        f"<p>Article paragraph {index} describes a separate observation with enough words for matching.</p>"
+        for index in range(4)
+    )
+    actions = (
+        '<aside id="article-actions-section"><ul><li>'
+        'Review the recorded security events and report unexpected changes to the incident response team.'
+        '</li></ul></aside>'
+    )
+    sidebar = '<aside id="related-resources"><p>Unrelated resource listing.</p></aside>'
+    page = (
+        '<main><article><div id="custom-portable-text-rich-text" class="article-portable-text">'
+        f"{paragraphs}</div>{actions}{actions if case == 'duplicate' else ''}{sidebar}</article></main>"
+    )
+    summary = f"<article>{paragraphs}</article>"
+    if case == "unrelated":
+        summary = "<article><p>Unrelated capture.</p></article>"
+    elif case == "already_present":
+        summary = f"<article>{paragraphs}{actions}</article>"
+    with patch.object(h4f.ReadabilityDocument, "summary", return_value=summary):
+        result = h4f.extract_article_html(page, "https://www.f5.com/labs/articles/example-article")
+    if case == "restore":
+        assert "incident response team" in result
+        assert "Unrelated resource listing" not in result
+    else:
+        assert result == summary
+
+
 @pytest.mark.parametrize("list_missing", [True, False])
 def test_extract_article_html_f5_list_ignores_footnote_markers_for_matching(list_missing):
     paragraphs = [

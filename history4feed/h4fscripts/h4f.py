@@ -571,8 +571,13 @@ def extract_article_html(page: str, url: str) -> str:
         )
         if len(bodies) == 1:
             article = bodies[0]
+            actions = article.xpath("../aside[@id='article-actions-section'][.//li]")
+            if len(actions) != 1:
+                actions = []
             missing_table = article.xpath(".//table//td") and not summary_node.xpath(".//table//td")
             missing_items = list_item_text_counts(article) - list_item_text_counts(summary_node)
+            if actions:
+                missing_items |= list_item_text_counts(actions[0]) - list_item_text_counts(summary_node)
             missing_list_content = any(len(item.split()) >= 12 for item in missing_items)
             if missing_table or missing_list_content:
                 article_paragraphs = set()
@@ -588,6 +593,11 @@ def extract_article_html(page: str, url: str) -> str:
                 }
                 matched = len(article_paragraphs & summary_paragraphs)
                 if matched >= 3 and matched * 4 >= len(article_paragraphs) * 3:
+                    if actions:
+                        merged = html.Element("article")
+                        merged.append(article)
+                        merged.append(actions[0])
+                        article = merged
                     cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
