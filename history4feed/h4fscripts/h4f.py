@@ -31,6 +31,9 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from celery.exceptions import SoftTimeLimitExceeded
 
 
+SINGAPORE_CSA_ARTICLE_PATH = r"/alerts-and-advisories/(?:alerts|advisories)/[a-z0-9]+(?:-[a-z0-9]+)*/?"
+
+
 PUBDATE_TAGS =  [
     # --- Publication / Creation Variants (Highest Priority) ---
     "pubDate",          # Core RSS 2.0 item publication date
@@ -264,10 +267,33 @@ def extract_article_html(page: str, url: str) -> str:
     if (
         location.scheme == "https"
         and location.netloc == "www.csa.gov.sg"
-        and re.fullmatch(r"/alerts-and-advisories/alerts/al-[0-9]{4}-[0-9]+/?", location.path)
-        and "Secure websites use HTTPS" in page
+        and re.fullmatch(SINGAPORE_CSA_ARTICLE_PATH, location.path)
     ):
         document = html.document_fromstring(page, base_url=url)
+        main = document.xpath('//main[@id="main-content"]')
+        if len(main) == 1:
+            headings = main[0].xpath(".//h1[normalize-space()]")
+            bodies = main[0].xpath(
+                './/div[contains(concat(" ", normalize-space(@class), " "), " overflow-x-auto ")'
+                ' and contains(concat(" ", normalize-space(@class), " "), " break-words ")'
+                ' and .//p[normalize-space()]]'
+            )
+            if len(headings) == 1 and len(bodies) == 1:
+                body = bodies[0]
+                heading = headings[0]
+                if body not in heading.iterancestors():
+                    article = html.Element("article")
+                    header = heading.getparent().getparent()
+                    article.append(heading)
+                    for field in header.xpath(
+                        './p[contains(concat(" ", normalize-space(@class), " "), " prose-label-sm-medium ")'
+                        ' or contains(concat(" ", normalize-space(@class), " "), " prose-title-lg ")]'
+                    ):
+                        article.append(field)
+                    article.append(body)
+                    cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
         banners = document.xpath(
             '//div[p[normalize-space()="Secure websites use HTTPS"]'
             ' and article[contains(normalize-space(), "only on official, secure websites.")]]'
@@ -1120,14 +1146,31 @@ def get_reviewed_archive_text(link, timestamp):
     archive_url = f"https://web.archive.org/web/{timestamp}id_/{link}"
     size_limit = 2_000_000
     page = bytearray()
-    with requests.get(archive_url, timeout=(3, 10), allow_redirects=False, stream=True) as response:
-        if response.status_code != 200:
-            raise HTTPFetchError(archive_url, response.status_code, response.reason)
-        media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        for chunk in response.iter_content(chunk_size=64_000):
-            page.extend(chunk)
-            if len(page) > size_limit:
-                raise ValueError("Reviewed archive response exceeds the size limit")
+    can_add_slash = (
+        location.netloc == "www.csa.gov.sg"
+        and re.fullmatch(SINGAPORE_CSA_ARTICLE_PATH, location.path)
+        and not location.path.endswith("/")
+        and not location.query
+    )
+    while True:
+        with requests.get(archive_url, timeout=(3, 10), allow_redirects=False, stream=True) as response:
+            if (
+                can_add_slash
+                and response.status_code in {301, 302, 307, 308}
+                and response.headers.get("Location") == archive_url + "/"
+            ):
+                # This is the same reviewed publisher path and snapshot timestamp.
+                archive_url += "/"
+                can_add_slash = False
+                continue
+            if response.status_code != 200:
+                raise HTTPFetchError(archive_url, response.status_code, response.reason)
+            media_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            for chunk in response.iter_content(chunk_size=64_000):
+                page.extend(chunk)
+                if len(page) > size_limit:
+                    raise ValueError("Reviewed archive response exceeds the size limit")
+            break
     if media_type == "application/pdf":
         if not page.startswith(b"%PDF-") or b"%%EOF" not in page[-4096:]:
             raise ValueError("Reviewed archive PDF lacks a PDF header or end marker")
