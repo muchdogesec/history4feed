@@ -207,6 +207,7 @@ def remove_repeated_cisa_advisory_sections(document):
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     body_xpath = None
+    excluded_body_xpath = ".//nav|.//footer|.//form"
     if (
         location.scheme == "https"
         and location.netloc == "haveibeenpwned.com"
@@ -224,6 +225,17 @@ def extract_article_html(page: str, url: str) -> str:
     ):
         body_xpath = '//div[contains(concat(" ", normalize-space(@class), " "), " article-content ")]'
 
+    elif (
+        location.scheme == "https"
+        and location.netloc == "www.esentire.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        body_xpath = '//div[contains(concat(" ", normalize-space(@class), " "), " BlogBodyV2__ContentLeft ")]'
+        excluded_body_xpath += (
+            '|.//*[contains(concat(" ", normalize-space(@class), " "), " BlogBodyV2__GetStarted ")]'
+            '|.//*[contains(concat(" ", normalize-space(@class), " "), " BlogAuthorV2 ")]'
+        )
+
     if body_xpath:
         document = html.document_fromstring(page, base_url=url)
         canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
@@ -234,7 +246,7 @@ def extract_article_html(page: str, url: str) -> str:
                 path=location.path.rstrip("/"), query="", fragment=""
             ):
                 body = bodies[0]
-                for element in body.xpath(".//nav|.//footer|.//form"):
+                for element in body.xpath(excluded_body_xpath):
                     element.drop_tree()
                 cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
                 if cleaned.xpath(".//p[normalize-space()]"):
