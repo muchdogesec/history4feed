@@ -203,6 +203,29 @@ def remove_repeated_cisa_advisory_sections(document):
 
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.imperva.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
+        bodies = document.xpath(
+            '//div[contains(concat(" ", normalize-space(@class), " "), " article-content ")]'
+        )
+        if len(bodies) == 1 and len(canonicals) == 1:
+            canonical = urlsplit(urljoin(url, canonicals[0]))
+            if canonical._replace(path=canonical.path.rstrip("/")) == location._replace(
+                path=location.path.rstrip("/"), query="", fragment=""
+            ):
+                body = bodies[0]
+                for element in body.xpath(".//nav|.//footer|.//form"):
+                    element.drop_tree()
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+                if cleaned.xpath(".//p[normalize-space()]"):
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
+
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
         document = html.document_fromstring(page, base_url=url)
