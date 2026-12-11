@@ -66,3 +66,43 @@ def test_selects_advisory_header_summary_and_linked_document():
     assert 'href="https://www.csa.gov.sg/resources/advisory.pdf"' in article
     assert "Secure websites use HTTPS" not in article
     assert "Back to top" not in article
+
+
+@pytest.mark.parametrize("redirect", ["trailing_slash", "different_snapshot", "different_path", "second_slash"])
+def test_reviewed_archive_allows_only_one_exact_csa_trailing_slash(redirect):
+    from unittest.mock import MagicMock, call
+
+    publisher = ADVISORY_URL.rstrip("/")
+    timestamp = "20260904170105"
+    archived = f"https://web.archive.org/web/{timestamp}id_/{publisher}"
+    target = {
+        "trailing_slash": archived + "/",
+        "different_snapshot": archived.replace(timestamp, "20260904170106") + "/",
+        "different_path": archived.replace("al-2026-068", "al-2026-067") + "/",
+        "second_slash": archived + "/",
+    }[redirect]
+    first, second = MagicMock(), MagicMock()
+    for context in (first, second):
+        context.__enter__.return_value = context
+    first.status_code = 302
+    first.headers = {"Location": target}
+    second.status_code = 302 if redirect == "second_slash" else 200
+    second.headers = {"Location": archived + "//"} if redirect == "second_slash" else {"Content-Type": "text/html"}
+    page = b"<article><p>Reviewed advisory text.</p></article>"
+    second.iter_content.return_value = [page]
+    with (
+        patch.object(h4f.requests, "get", side_effect=[first, second]) as fetch,
+        patch.object(h4f, "extract_article_html", return_value=page.decode()) as extract,
+        patch.object(h4f, "publisher_og_image", return_value=None),
+    ):
+        if redirect == "trailing_slash":
+            assert h4f.get_reviewed_archive_text(publisher, timestamp) == (page.decode(), "text/html", None)
+            extract.assert_called_once_with(page.decode(), publisher)
+        else:
+            with pytest.raises(h4f.HTTPFetchError):
+                h4f.get_reviewed_archive_text(publisher, timestamp)
+            extract.assert_not_called()
+    expected = [call(archived, timeout=(3, 10), allow_redirects=False, stream=True)]
+    if redirect in ("trailing_slash", "second_slash"):
+        expected.append(call(archived + "/", timeout=(3, 10), allow_redirects=False, stream=True))
+    assert fetch.call_args_list == expected
