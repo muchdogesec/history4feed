@@ -57,7 +57,8 @@ def test_create_post_in_feed_success(client, api_schema):
         api_schema['/api/v1/feeds/{feed_id}/posts/']['POST'].validate_response(Transport.get_st_response(resp))
 
 @pytest.mark.django_db
-def test_new_create_post_job(feed):
+@pytest.mark.parametrize("historical_backfill", [False, True])
+def test_new_create_post_job(feed, historical_backfill):
     posts_data = [
         {
             "link": "https://example.com/test-post",
@@ -71,9 +72,13 @@ def test_new_create_post_job(feed):
     with patch(
         "history4feed.app.views.task_helper.new_patch_posts_job"
     ) as mock_new_job:
-        job = feed_post_view().new_create_post_job(request, feed.id)
+        job = feed_post_view().new_create_post_job(
+            request, feed.id, historical_backfill=historical_backfill
+        )
         post = feed.posts.first()
-        mock_new_job.assert_called_once_with(feed, [post])
+        mock_new_job.assert_called_once_with(
+            feed, [post], historical_backfill=historical_backfill
+        )
         assert job == mock_new_job.return_value
         assert post.link == posts_data[0]["link"]
         assert post.title == posts_data[0]["title"]
