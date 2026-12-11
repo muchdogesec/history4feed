@@ -264,7 +264,10 @@ def extract_article_html(page: str, url: str) -> str:
     if (
         location.scheme == "https"
         and location.netloc == "www.csa.gov.sg"
-        and re.fullmatch(r"/alerts-and-advisories/alerts/al-[0-9]{4}-[0-9]+/?", location.path)
+        and re.fullmatch(
+            r"/alerts-and-advisories/(?:alerts|advisories)/[a-z0-9]+(?:-[a-z0-9]+)*/?",
+            location.path,
+        )
         and "Secure websites use HTTPS" in page
     ):
         document = html.document_fromstring(page, base_url=url)
