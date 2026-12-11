@@ -693,7 +693,7 @@ class feed_post_view(
         return Response(job_resp, status=status.HTTP_201_CREATED)
 
     @transaction.atomic
-    def new_create_post_job(self, request, feed_id):
+    def new_create_post_job(self, request, feed_id, *, historical_backfill=False):
         feed_obj = get_object_or_404(Feed.objects.select_for_update(no_key=True), id=feed_id)
         data = request.data
 
@@ -703,7 +703,9 @@ class feed_post_view(
         posts = s.save(added_manually=True, deleted_manually=False)
         feed_obj.save(update_fields=["earliest_item_pubdate", "latest_item_pubdate"])
 
-        job_obj = task_helper.new_patch_posts_job(feed_obj, posts)
+        job_obj = task_helper.new_patch_posts_job(
+            feed_obj, posts, historical_backfill=historical_backfill
+        )
         return job_obj
     
 
