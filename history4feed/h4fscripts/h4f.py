@@ -203,16 +203,28 @@ def remove_repeated_cisa_advisory_sections(document):
 
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    body_xpath = None
     if (
+        location.scheme == "https"
+        and location.netloc == "haveibeenpwned.com"
+        and re.fullmatch(r"/Breach/[A-Za-z0-9]+/?", location.path)
+    ):
+        body_xpath = (
+            '//main//section[contains(concat(" ", normalize-space(@class), " "), " breach-details ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " container ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " row ")]'
+        )
+    elif (
         location.scheme == "https"
         and location.netloc == "www.imperva.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
+        body_xpath = '//div[contains(concat(" ", normalize-space(@class), " "), " article-content ")]'
+
+    if body_xpath:
         document = html.document_fromstring(page, base_url=url)
         canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
-        bodies = document.xpath(
-            '//div[contains(concat(" ", normalize-space(@class), " "), " article-content ")]'
-        )
+        bodies = document.xpath(body_xpath)
         if len(bodies) == 1 and len(canonicals) == 1:
             canonical = urlsplit(urljoin(url, canonicals[0]))
             if canonical._replace(path=canonical.path.rstrip("/")) == location._replace(
