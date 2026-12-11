@@ -48,3 +48,21 @@ def test_banner_filter_does_not_apply_to_publisher_navigation():
     assert "only on official, secure websites." in h4f.extract_article_html(
         page, "https://www.csa.gov.sg/alerts-and-advisories/"
     )
+
+def test_selects_advisory_header_summary_and_linked_document():
+    page = f"""
+        <html><body>{BANNER}<main id="main-content">
+        <div><div><h1>Joint agency advisory</h1></div>
+        <p class="prose-label-sm-medium">12 November 2025</p>
+        <p class="prose-title-lg">The official notice covers device safety.</p></div>
+        <div class="w-full overflow-x-auto break-words"><p>Read the
+        <a href="/resources/advisory.pdf">full advisory</a>.</p></div>
+        <button>Back to top</button></main></body></html>
+    """
+    article = h4f.extract_article_html(page, ADVISORY_URL)
+    assert "Joint agency advisory" in article
+    assert "12 November 2025" in article
+    assert "The official notice covers device safety." in article
+    assert 'href="https://www.csa.gov.sg/resources/advisory.pdf"' in article
+    assert "Secure websites use HTTPS" not in article
+    assert "Back to top" not in article

@@ -268,9 +268,32 @@ def extract_article_html(page: str, url: str) -> str:
             r"/alerts-and-advisories/(?:alerts|advisories)/[a-z0-9]+(?:-[a-z0-9]+)*/?",
             location.path,
         )
-        and "Secure websites use HTTPS" in page
     ):
         document = html.document_fromstring(page, base_url=url)
+        main = document.xpath('//main[@id="main-content"]')
+        if len(main) == 1:
+            headings = main[0].xpath(".//h1[normalize-space()]")
+            bodies = main[0].xpath(
+                './/div[contains(concat(" ", normalize-space(@class), " "), " overflow-x-auto ")'
+                ' and contains(concat(" ", normalize-space(@class), " "), " break-words ")'
+                ' and .//p[normalize-space()]]'
+            )
+            if len(headings) == 1 and len(bodies) == 1:
+                body = bodies[0]
+                heading = headings[0]
+                if body not in heading.iterancestors():
+                    article = html.Element("article")
+                    header = heading.getparent().getparent()
+                    article.append(heading)
+                    for field in header.xpath(
+                        './p[contains(concat(" ", normalize-space(@class), " "), " prose-label-sm-medium ")'
+                        ' or contains(concat(" ", normalize-space(@class), " "), " prose-title-lg ")]'
+                    ):
+                        article.append(field)
+                    article.append(body)
+                    cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(article)
+                    cleaned.make_links_absolute(url, resolve_base_href=False)
+                    return html.tostring(cleaned, encoding="unicode")
         banners = document.xpath(
             '//div[p[normalize-space()="Secure websites use HTTPS"]'
             ' and article[contains(normalize-space(), "only on official, secure websites.")]]'
