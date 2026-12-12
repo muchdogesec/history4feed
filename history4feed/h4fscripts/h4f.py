@@ -214,8 +214,58 @@ def hibp_notice_path(location):
     return None
 
 
+def netresec_article_query(location):
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.netresec.com"
+        and location.path == "/"
+        and not location.fragment
+        and len(location.query) <= 280
+        and re.fullmatch(
+            r"page=Blog&month=[0-9]{4}-(?:0[1-9]|1[0-2])&post=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*",
+            location.query,
+        )
+    ):
+        return location.query
+    return None
+
+
+def extract_netresec_article(page: str, url: str, article_query: str) -> str:
+    document = html.document_fromstring(
+        page.encode("utf-8"), base_url=url, parser=html.HTMLParser(encoding="utf-8")
+    )
+    bodies = document.xpath(
+        '//div[contains(concat(" ", normalize-space(@class), " "), " blogPost ")]/article'
+    )
+    if len(bodies) != 1:
+        raise history4feedException("Netresec capture has no unique article body")
+    body = bodies[0]
+    titles = body.xpath(
+        './h2/a[contains(concat(" ", normalize-space(@class), " "), " blogPostTitle ")'
+        ' and normalize-space()]/@href'
+    )
+    if len(titles) != 1 or netresec_article_query(urlsplit(urljoin(url, titles[0]))) != article_query:
+        raise history4feedException("Netresec capture has a different article identity")
+    for element in body.xpath(
+        './/nav|.//footer|.//form'
+        '|./div[contains(concat(" ", normalize-space(@class), " "), " byline-name ")]'
+        '|./div[contains(concat(" ", normalize-space(@class), " "), " dateline ")]'
+        '|./p[contains(concat(" ", normalize-space(@class), " "), " shadyText ")]'
+        '|./p[starts-with(normalize-space(), "Tags:")]'
+    ):
+        element.drop_tree()
+    cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+    if not cleaned.xpath(".//p[normalize-space()]"):
+        raise history4feedException("Netresec capture is missing its article narrative")
+    cleaned.make_links_absolute(url, resolve_base_href=False)
+    return html.tostring(cleaned, encoding="unicode")
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    netresec_article = netresec_article_query(location)
+    if netresec_article:
+        return extract_netresec_article(page, url, netresec_article)
     hibp_notice = hibp_notice_path(location)
     body_xpath = None
     canonical_optional = False
@@ -1271,6 +1321,12 @@ def _get_full_text(link, use_scrapfly_asp, *, include_image):
         requested_notice = hibp_notice_path(urlsplit(link))
         if requested_notice and hibp_notice_path(urlsplit(url)) != requested_notice:
             raise history4feedException("HIBP capture resolved to a different notice")
+        requested_netresec_article = netresec_article_query(urlsplit(link))
+        if (
+            requested_netresec_article
+            and netresec_article_query(urlsplit(url)) != requested_netresec_article
+        ):
+            raise history4feedException("Netresec capture resolved to a different article")
         article = preserve_canonical_article(page, url) if canonical else None
         image_url = publisher_og_image(page, url) if include_image else None
         if article is None:
