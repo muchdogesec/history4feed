@@ -204,16 +204,23 @@ def remove_repeated_cisa_advisory_sections(document):
     return removed
 
 
-def extract_article_html(page: str, url: str) -> str:
-    location = urlsplit(url)
-    body_xpath = None
-    canonical_optional = False
-    excluded_body_xpath = ".//nav|.//footer|.//form"
+def hibp_notice_path(location):
     if (
         location.scheme == "https"
         and location.netloc == "haveibeenpwned.com"
         and re.fullmatch(r"/Breach/[A-Za-z0-9]+/?", location.path)
     ):
+        return location.path.rstrip("/")
+    return None
+
+
+def extract_article_html(page: str, url: str) -> str:
+    location = urlsplit(url)
+    hibp_notice = hibp_notice_path(location)
+    body_xpath = None
+    canonical_optional = False
+    excluded_body_xpath = ".//nav|.//footer|.//form"
+    if hibp_notice:
         body_xpath = (
             '//main//section[contains(concat(" ", normalize-space(@class), " "), " breach-details ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " container ")]'
@@ -279,9 +286,18 @@ def extract_article_html(page: str, url: str) -> str:
             for element in body.xpath(excluded_body_xpath):
                 element.drop_tree()
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+            if hibp_notice:
+                narratives = cleaned.xpath(
+                    './/h2[normalize-space()="What Happened"]'
+                    '/following-sibling::*[1][self::p and normalize-space()]'
+                )
+                if len(narratives) != 1:
+                    raise history4feedException("HIBP capture is missing its breach narrative")
             if cleaned.xpath(".//p[normalize-space()]"):
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
+        if hibp_notice:
+            raise history4feedException("HIBP capture has no unique matching canonical breach body")
 
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
@@ -1252,6 +1268,9 @@ def get_publisher_preview(link, use_scrapfly_asp):
 def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
         (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
+        requested_notice = hibp_notice_path(urlsplit(link))
+        if requested_notice and hibp_notice_path(urlsplit(url)) != requested_notice:
+            raise history4feedException("HIBP capture resolved to a different notice")
         article = preserve_canonical_article(page, url) if canonical else None
         image_url = publisher_og_image(page, url) if include_image else None
         if article is None:
