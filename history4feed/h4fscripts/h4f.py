@@ -221,6 +221,20 @@ def extract_article_html(page: str, url: str) -> str:
         )
     elif (
         location.scheme == "https"
+        and location.netloc == "www.404media.co"
+        and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        # Readability can prefer the hero excerpt over the public article body.
+        body_xpath = (
+            '//article[contains(concat(" ", normalize-space(@class), " "), " post-access-public ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " post__content ")]'
+        )
+        excluded_body_xpath += (
+            '|.//*[contains(concat(" ", normalize-space(@class), " "), " outpost-pub-container ")]'
+            '|.//blockquote[contains(concat(" ", normalize-space(@class), " "), " instagram-media ")]'
+        )
+    elif (
+        location.scheme == "https"
         and location.netloc == "www.imperva.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
