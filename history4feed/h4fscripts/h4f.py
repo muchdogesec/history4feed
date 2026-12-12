@@ -207,6 +207,7 @@ def remove_repeated_cisa_advisory_sections(document):
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     body_xpath = None
+    canonical_optional = False
     excluded_body_xpath = ".//nav|.//footer|.//form"
     if (
         location.scheme == "https"
@@ -236,22 +237,37 @@ def extract_article_html(page: str, url: str) -> str:
             '|.//*[contains(concat(" ", normalize-space(@class), " "), " BlogAuthorV2 ")]'
         )
 
+    elif (
+        location.scheme == "https"
+        and location.netloc in {"cyber.gc.ca", "www.cyber.gc.ca"}
+        and re.fullmatch(r"/en/alerts-advisories/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        # These government notices can omit a canonical element. Their dedicated
+        # Drupal body preserves nested affected-version lists and guidance links.
+        canonical_optional = True
+        body_xpath = (
+            '//main[.//h1[@id="wb-cont" and normalize-space()]]'
+            '//div[contains(concat(" ", normalize-space(@class), " "), " block-field-blocknodecccs-threatsbody ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " field--name-body ")]'
+        )
+
     if body_xpath:
         document = html.document_fromstring(page, base_url=url)
         canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
         bodies = document.xpath(body_xpath)
-        if len(bodies) == 1 and len(canonicals) == 1:
+        expected = location._replace(path=location.path.rstrip("/"), query="", fragment="")
+        canonical_matches = canonical_optional and not canonicals
+        if len(canonicals) == 1:
             canonical = urlsplit(urljoin(url, canonicals[0]))
-            if canonical._replace(path=canonical.path.rstrip("/")) == location._replace(
-                path=location.path.rstrip("/"), query="", fragment=""
-            ):
-                body = bodies[0]
-                for element in body.xpath(excluded_body_xpath):
-                    element.drop_tree()
-                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
-                if cleaned.xpath(".//p[normalize-space()]"):
-                    cleaned.make_links_absolute(url, resolve_base_href=False)
-                    return html.tostring(cleaned, encoding="unicode")
+            canonical_matches = canonical._replace(path=canonical.path.rstrip("/")) == expected
+        if len(bodies) == 1 and canonical_matches:
+            body = bodies[0]
+            for element in body.xpath(excluded_body_xpath):
+                element.drop_tree()
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+            if cleaned.xpath(".//p[normalize-space()]"):
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
 
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
