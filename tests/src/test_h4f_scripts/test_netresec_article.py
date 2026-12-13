@@ -45,3 +45,18 @@ def test_netresec_rejects_redirect_to_generic_listing(monkeypatch):
     ))
     with pytest.raises(h4f.history4feedException, match="different article"):
         h4f.get_full_text(ARTICLE_URL, use_scrapfly_asp=False)
+
+
+@pytest.mark.parametrize("slug", ["PCAP-or-it-didn%27t-happen", "PCAP-or-it-didn't-happen"])
+def test_netresec_matches_publisher_apostrophe_slug(slug):
+    encoded = ARTICLE_PATH.replace("Example-Article", "PCAP-or-it-didn%27t-happen")
+    requested = ARTICLE_URL.replace("Example-Article", slug)
+    result = html.fromstring(h4f.extract_article_html(publisher_page(encoded), requested))
+    assert result.xpath(".//p/text()") == ["A short publisher note explains what the video shows."]
+
+
+@pytest.mark.parametrize("escape", ["%26", "%2F", "%2527"])
+def test_netresec_does_not_accept_other_slug_escapes(escape):
+    from urllib.parse import urlsplit
+
+    assert h4f.netresec_article_query(urlsplit(ARTICLE_URL.replace("Example", f"a{escape}b"))) is None
