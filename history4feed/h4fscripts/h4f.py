@@ -224,7 +224,7 @@ def netresec_article_query(location):
         and not location.fragment
         and len(query) <= 280
         and re.fullmatch(
-            rf"page=Blog&month=[0-9]{{4}}-(?:0[1-9]|1[0-2])&post={slug_part}(?:-{slug_part})*",
+            rf"page=Blog&month=[0-9]{{4}}-(?:0[1-9]|1[0-2])&post={slug_part}(?:-+{slug_part})*",
             query,
         )
     ):

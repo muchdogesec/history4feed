@@ -60,3 +60,13 @@ def test_netresec_does_not_accept_other_slug_escapes(escape):
     from urllib.parse import urlsplit
 
     assert h4f.netresec_article_query(urlsplit(ARTICLE_URL.replace("Example", f"a{escape}b"))) is None
+
+
+def test_netresec_matches_canonical_consecutive_hyphens():
+    canonical = ARTICLE_PATH.replace("Example-Article", "No-more-Wine---NetworkMiner")
+    url = "https://www.netresec.com" + canonical
+    result = html.fromstring(h4f.extract_article_html(publisher_page(canonical), url))
+    assert result.xpath(".//h2/a/@href") == [url]
+
+    with pytest.raises(h4f.history4feedException, match="different article identity"):
+        h4f.extract_article_html(publisher_page(canonical.replace("---", "-")), url)
