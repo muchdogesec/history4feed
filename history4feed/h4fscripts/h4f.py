@@ -293,6 +293,19 @@ def extract_article_html(page: str, url: str) -> str:
         )
     elif (
         location.scheme == "https"
+        and location.netloc == "snyk.io"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        body_xpath = (
+            '//main[@id="main-content"]'
+            '//article[contains(concat(" ", normalize-space(@class), " "), " snyk:max-w-article ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " snyk:gap-stack-spacious ")]'
+        )
+        excluded_body_xpath += (
+            '|./article[contains(concat(" ", normalize-space(@class), " "), " snyk:group/card ")]'
+        )
+    elif (
+        location.scheme == "https"
         and location.netloc == "www.imperva.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
