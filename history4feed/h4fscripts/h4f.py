@@ -215,20 +215,21 @@ def hibp_notice_path(location):
 
 
 def netresec_article_query(location):
+    query = location.query.replace("'", "%27")
+    slug_part = r"[A-Za-z0-9]+(?:%27[A-Za-z0-9]+)*"
     if (
         location.scheme == "https"
         and location.netloc == "www.netresec.com"
         and location.path == "/"
         and not location.fragment
-        and len(location.query) <= 280
+        and len(query) <= 280
         and re.fullmatch(
-            r"page=Blog&month=[0-9]{4}-(?:0[1-9]|1[0-2])&post=[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*",
-            location.query,
+            rf"page=Blog&month=[0-9]{{4}}-(?:0[1-9]|1[0-2])&post={slug_part}(?:-{slug_part})*",
+            query,
         )
     ):
-        return location.query
+        return query
     return None
-
 
 def extract_netresec_article(page: str, url: str, article_query: str) -> str:
     document = html.document_fromstring(
