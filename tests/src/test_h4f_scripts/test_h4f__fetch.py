@@ -1067,6 +1067,39 @@ def test_extract_article_html_preserves_security_boulevard_linked_references():
         assert extract_article_html(page, url.replace("/2026/12/", "/feed/")) == summary
 
 
+def test_extract_article_html_selects_current_snyk_canonical_body():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://snyk.io/blog/integration-announcement/"
+    body = """
+        <div class="snyk:flex snyk:gap-stack-spacious">
+            <p>Integration documentation and configuration details.</p>
+            <figure><img src="/editorial.png"><figcaption>Architecture diagram</figcaption></figure>
+            <ul><li><a href="/docs">Integration guide</a></li></ul>
+            <article class="snyk:group/card">Promotional card</article>
+        </div>
+    """
+    page = f"""
+        <html><head><link rel="canonical" href="{url}"></head>
+        <body><main id="main-content"><article class="snyk:max-w-article">
+            <header>Page chrome</header>{body}
+        </article></main></body></html>
+    """
+    fallback = "<p>Generic result</p>"
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = fallback
+        captured = extract_article_html(page, url)
+        assert 'href="https://snyk.io/docs"' in captured
+        assert 'src="https://snyk.io/editorial.png"' in captured
+        assert "Architecture diagram" in captured
+        assert "Page chrome" not in captured
+        assert "Promotional card" not in captured
+        readability.assert_not_called()
+        assert extract_article_html(page.replace(url, url + "unrelated"), url) == fallback
+        assert extract_article_html(page.replace(body, body + body), url) == fallback
+        assert extract_article_html(page, "https://example.com/blog/integration-announcement/") == fallback
+
+
 def test_extract_article_html_preserves_snyk_article_resource_links():
     from history4feed.h4fscripts.h4f import extract_article_html
 
