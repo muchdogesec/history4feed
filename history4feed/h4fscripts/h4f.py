@@ -268,6 +268,11 @@ def extract_article_html(page: str, url: str) -> str:
     if netresec_article:
         return extract_netresec_article(page, url, netresec_article)
     hibp_notice = hibp_notice_path(location)
+    bishop_fox_article = (
+        location.scheme == "https"
+        and location.netloc == "bishopfox.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    )
     body_xpath = None
     canonical_optional = False
     excluded_body_xpath = ".//nav|.//footer|.//form"
@@ -277,6 +282,8 @@ def extract_article_html(page: str, url: str) -> str:
             '/div[contains(concat(" ", normalize-space(@class), " "), " container ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " row ")]'
         )
+    elif bishop_fox_article:
+        body_xpath = '//article[contains(concat(" ", normalize-space(@class), " "), " content-wrapper__narrow ")]'
     elif (
         location.scheme == "https"
         and location.netloc == "www.404media.co"
@@ -344,7 +351,25 @@ def extract_article_html(page: str, url: str) -> str:
         canonical_matches = canonical_optional and not canonicals
         if len(canonicals) == 1:
             canonical = urlsplit(urljoin(url, canonicals[0]))
-            canonical_matches = canonical._replace(path=canonical.path.rstrip("/")) == expected
+            if bishop_fox_article and expected.path == "/blog/guide-to-aws-s3-buckets-security":
+                # This separately published guide declares the introduction as canonical.
+                canonical_matches = canonical._replace(path=canonical.path.rstrip("/")) in (
+                    expected, expected._replace(path="/blog/introduction-to-aws-cloud-security"),
+                )
+            else:
+                canonical_matches = canonical._replace(path=canonical.path.rstrip("/")) == expected
+        if bishop_fox_article and len(bodies) == 1 and canonical_matches:
+            blocks = bodies[0].xpath(
+                './/div[contains(concat(" ", normalize-space(@class), " "), " prose ")'
+                ' and contains(concat(" ", normalize-space(@class), " "), " mx-auto ")]'
+            )
+            if blocks:
+                body = html.Element("article")
+                for block in blocks:
+                    body.append(block)
+                bodies = [body]
+            else:
+                bodies = []
         if len(bodies) == 1 and canonical_matches:
             body = bodies[0]
             for element in body.xpath(excluded_body_xpath):
