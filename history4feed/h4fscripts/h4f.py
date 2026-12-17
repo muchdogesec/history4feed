@@ -306,6 +306,17 @@ def extract_article_html(page: str, url: str) -> str:
         )
     elif (
         location.scheme == "https"
+        and location.netloc == "corelight.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        # The generic summary can pick Corelight's newsletter instead of the article.
+        body_xpath = (
+            '//main//article//div[contains(concat(" ", normalize-space(@class), " "),'
+            ' " atlas-blog-post__body ")]'
+        )
+
+    elif (
+        location.scheme == "https"
         and location.netloc == "www.imperva.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
