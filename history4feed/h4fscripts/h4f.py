@@ -317,6 +317,13 @@ def extract_article_html(page: str, url: str) -> str:
 
     elif (
         location.scheme == "https"
+        and location.netloc == "bishopfox.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        body_xpath = '//article[contains(concat(" ", normalize-space(@class), " "), " content-wrapper ")]'
+
+    elif (
+        location.scheme == "https"
         and location.netloc == "www.imperva.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
