@@ -317,6 +317,17 @@ def extract_article_html(page: str, url: str) -> str:
 
     elif (
         location.scheme == "https"
+        and location.netloc == "horizon3.ai"
+        and re.fullmatch(r"/attack-research/[a-z0-9-]+/[a-z0-9-]+/?", location.path)
+    ):
+        # The advisory body is separate from demo panels and related posts.
+        body_xpath = (
+            '//main//div[contains(concat(" ", normalize-space(@class), " "),'
+            ' " brxe-post-content ")]'
+        )
+
+    elif (
+        location.scheme == "https"
         and location.netloc == "bishopfox.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
