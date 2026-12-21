@@ -1853,3 +1853,31 @@ def test_reviewed_syndicated_article_fetches_only_exact_publisher_pair():
         response.iter_content.return_value = [page]
         assert "Reviewed public publisher article." in h4f.get_reviewed_syndicated_text(original)[0]
         get.assert_called_once_with(publisher, timeout=(3, 10), allow_redirects=False, stream=True)
+
+
+@pytest.mark.parametrize("canonical, copies, matched", [
+    ("cve-2025-20188", 1, True),
+    ("another-article", 1, False),
+    ("cve-2025-20188", 2, False),
+])
+def test_horizon3_advisory_requires_unique_matching_body(canonical, copies, matched):
+    base = "https://horizon3.ai/attack-research/vulnerabilities/"
+    article = (
+        '<div class="brxe-post-content"><h2>Advisory</h2>'
+        '<p class="wp-block-paragraph">Affected systems</p>'
+        '<ul><li><a href="/reference">Vendor guidance</a></li></ul></div>'
+    )
+    page = (
+        f'<html><head><link rel="canonical" href="{base}{canonical}/"></head>'
+        f'<body><main><h1>Notice</h1>{article * copies}'
+        '<div><p>Get a demo</p></div></main></body></html>'
+    )
+    with patch.object(h4f, "ReadabilityDocument") as reader:
+        reader.return_value.summary.return_value = "<div><p>Fallback</p></div>"
+        result = h4f.extract_article_html(page, base + "cve-2025-20188/")
+    if matched:
+        assert "Affected systems" in result
+        assert "https://horizon3.ai/reference" in result
+        assert "Get a demo" not in result
+    else:
+        assert "Fallback" in result
