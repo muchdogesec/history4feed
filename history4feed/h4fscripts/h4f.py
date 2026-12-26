@@ -1194,6 +1194,30 @@ def extract_article_html(page: str, url: str) -> str:
                     cleaned.make_links_absolute(url, resolve_base_href=False)
                     return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        not summary_words
+        and location.scheme == "https"
+        and location.netloc == "norforge.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        canonical = document.xpath('/html/head/link[@rel="canonical"]/@href')
+        titles = document.xpath('//main//h1[normalize-space()]')
+        posts = document.xpath(
+            '//main//article[contains(concat(" ", normalize-space(@class), " "), " nf-post ")]'
+        )
+        if canonical == [url.rstrip("/")] and len(titles) == len(posts) == 1:
+            sections = posts[0].xpath(
+                './section[contains(concat(" ", normalize-space(@class), " "), " nf-post-section ")]'
+            )
+            capture = html.Element("article")
+            capture.append(titles[0])
+            capture.extend(sections)
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(capture)
+            if len(cleaned.text_content().split()) >= 100 and cleaned.xpath(".//p[normalize-space()]"):
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     amberwolf_footer_only = (
         location.scheme == "https"
         and location.netloc == "blog.amberwolf.com"
