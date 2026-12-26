@@ -13,7 +13,7 @@ import redis
 from history4feed.h4fscripts.sitemap_helpers import fetch_posts_links_with_serper
 
 from ..app import models
-from . import h4f, wayback_helpers, logger, exceptions
+from . import h4f, wayback_helpers, logger, exceptions, wordfence
 from datetime import UTC, datetime, timedelta
 from history4feed.app.settings import history4feed_server_settings as settings
 
@@ -942,6 +942,8 @@ def retrieve_full_text(self, ftjob_pk):
             else:
                 link = fulltext_job.post.link
                 reviewed = h4f.get_reviewed_syndicated_text(link) if digest is not None else None
+                if reviewed is None and metadata.get("historical_backfill") is True:
+                    reviewed = wordfence.fetch_historical_article(link)
                 article, content_type, image_url = reviewed or h4f.get_full_text_with_preview(
                     link, use_scrapfly_asp=use_scrapfly_asp
                 )
