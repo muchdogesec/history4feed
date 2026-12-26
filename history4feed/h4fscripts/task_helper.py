@@ -865,6 +865,23 @@ def sysdig_blog_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
     return tuple(f"https://{origin}{path}{suffix}" for origin in origins for suffix in ("", "/"))
 
 
+
+def forever_security_blog_aliases(feed_url: str, article_url: str) -> tuple[str, ...]:
+    if feed_url != "https://forever.security/rss.xml":
+        return ()
+    article = urlparse(article_url)
+    if (
+        (article.scheme, article.netloc) != ("https", "forever.security")
+        or article.params
+        or article.query
+        or article.fragment
+        or not re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", article.path)
+    ):
+        return ()
+    canonical = f"https://forever.security{article.path.rstrip('/')}/"
+    return canonical, canonical.removesuffix("/")
+
+
 def add_post_to_db(
     db_feed: models.Feed,
     job: models.Job,
@@ -883,15 +900,19 @@ def add_post_to_db(
     del post_dict.categories
     try:
         # Preserve the existing post ID when a known publisher changes its article URL.
+        forever_aliases = forever_security_blog_aliases(db_feed.url, post_dict.link)
         aliases = (
-            cert_fr_cti_aliases(db_feed.url, post_dict.link)
+            forever_aliases
+            or cert_fr_cti_aliases(db_feed.url, post_dict.link)
             or acsc_notice_aliases(db_feed.url, post_dict.link)
             or sysdig_blog_aliases(db_feed.url, post_dict.link)
         )
         if aliases and models.Post.objects.filter(feed=db_feed, link__in=aliases).exists():
             return None
+        # Use one unique database key when both variants arrive for a new article.
+        link = forever_aliases[0] if forever_aliases else post_dict.link
         post, created = models.Post.objects.get_or_create(
-            defaults=post_dict.__dict__, feed=db_feed, link=post_dict.link
+            defaults={**post_dict.__dict__, "link": link}, feed=db_feed, link=link
         )
         if not created or post.deleted_manually:
             return None
