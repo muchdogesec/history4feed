@@ -67,6 +67,24 @@ class WordfenceHistoricalArticleTest(TestCase):
         self.assertIsNone(wordfence.fetch_historical_article(ARTICLE))
 
     @patch.object(wordfence.requests, "get")
+    def test_larger_quarterly_report_limit_is_scoped_to_its_canonical_path(self, get):
+        url = "https://www.wordfence.com/blog/2026/12/quarterly-wordpress-threat-intelligence-report-q3-2026/"
+        report = deepcopy(PUBLISHED)
+        report["link"] = url
+        report["content"]["rendered"] = "<p>" + "Publisher text. " * 128_000 + "</p>"
+        payload = json.dumps([report]).encode()
+        self.assertGreater(len(payload), wordfence.MAX_RESPONSE_BYTES)
+        get.return_value = response([report])
+        self.assertIsNotNone(wordfence.fetch_historical_article(url))
+
+        report["link"] = ARTICLE
+        get.return_value = response([report])
+        self.assertIsNone(wordfence.fetch_historical_article(ARTICLE))
+
+        get.return_value.iter_content.return_value = [b"x" * 2_200_001]
+        self.assertIsNone(wordfence.fetch_historical_article(url))
+
+    @patch.object(wordfence.requests, "get")
     def test_other_sites_and_non_article_urls_use_the_regular_fetch_path(self, get):
         for url in ("https://www.wordfence.com/blog/", ARTICLE + "?other=1",
                     ARTICLE.replace("www.wordfence.com", "wordfence.example")):
