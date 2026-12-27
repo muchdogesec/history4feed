@@ -1855,6 +1855,32 @@ def test_reviewed_syndicated_article_fetches_only_exact_publisher_pair():
         get.assert_called_once_with(publisher, timeout=(3, 10), allow_redirects=False, stream=True)
 
 
+def test_reviewed_syndicated_pdf_requires_exact_url_and_reviewed_bytes():
+    (original, (publisher, _, _)), = h4f._REVIEWED_SYNDICATED_PDFS.items()
+    body = b"%PDF-1.7\nreviewed report\n%%EOF"
+    source = (publisher, len(body), h4f.sha256(body).hexdigest())
+    with patch.dict(h4f._REVIEWED_SYNDICATED_PDFS, {original: source}):
+        with patch.object(h4f.requests, "get") as get:
+            assert h4f.get_reviewed_syndicated_text(original + "?different") is None
+            get.assert_not_called()
+            response = get.return_value.__enter__.return_value
+            response.status_code = 200
+            response.headers = {"Content-Type": "application/pdf; charset=binary"}
+            response.iter_content.return_value = [body[:9], body[9:]]
+            payload = h4f.b64encode(body).decode("ascii")
+            assert h4f.get_reviewed_syndicated_text(original) == (
+                f'<html><body id="readabilityBody">{payload}</body></html>', "application/pdf", None
+            )
+            get.assert_called_once_with(publisher, timeout=(3, 10), allow_redirects=False, stream=True)
+
+            response.iter_content.return_value = [body.replace(b"reviewed", b"modified")]
+            with pytest.raises(h4f.history4feedException, match="differs from the approved file"):
+                h4f.get_reviewed_syndicated_text(original)
+            response.iter_content.return_value = [body + b"oversized"]
+            with pytest.raises(h4f.history4feedException, match="exceeds the size limit"):
+                h4f.get_reviewed_syndicated_text(original)
+
+
 @pytest.mark.parametrize("canonical, copies, matched", [
     ("cve-2025-20188", 1, True),
     ("another-article", 1, False),

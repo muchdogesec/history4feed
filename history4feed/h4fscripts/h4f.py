@@ -2,6 +2,7 @@ from base64 import b64encode
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC
+from hashlib import sha256
 import time
 from io import BytesIO, StringIO
 from xml.dom.minidom import Element, parse
@@ -1304,10 +1305,23 @@ _REVIEWED_SYNDICATED_SOURCES = {
         "https://www.ciodive.com/news/phishing-it-leaders-ai-arctic-wolf/803150/",
 }
 
+_REVIEWED_SYNDICATED_PDFS = {
+    "https://www.aisi.gov.uk/blog/interviewing-researchers-on-automation": (
+        "https://epoch.ai/files/Interviewing_AI_researchers_on_automation_of_AI_R_D.pdf",
+        1_969_770,
+        "5b759f0c3ce7aa8e418acc0f5a536268279e06456635e5d508a66046027d30ef",
+    ),
+}
 
 def get_reviewed_syndicated_text(original_url):
-    """Fetch an exact reviewed publisher URL for an existing press-clipping post."""
+    """Fetch the reviewed author source for an existing syndicated post."""
+    pdf_source = _REVIEWED_SYNDICATED_PDFS.get(original_url)
     publisher_url = _REVIEWED_SYNDICATED_SOURCES.get(original_url)
+    expected_type = "text/html"
+    byte_limit = 1_000_000
+    if pdf_source:
+        publisher_url, byte_limit, expected_digest = pdf_source
+        expected_type = "application/pdf"
     if publisher_url is None:
         return None
 
@@ -1316,16 +1330,27 @@ def get_reviewed_syndicated_text(original_url):
         if response.status_code != 200:
             raise HTTPFetchError(publisher_url, response.status_code, response.reason)
         content_type = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
-        if content_type != "text/html":
-            raise history4feedException("Reviewed publisher response is not HTML")
+        if content_type != expected_type:
+            raise history4feedException(f"Reviewed publisher response must be {expected_type}")
         for chunk in response.iter_content(chunk_size=64_000):
             page.extend(chunk)
-            if len(page) > 1_000_000:
+            if len(page) > byte_limit:
                 raise history4feedException("Reviewed publisher response exceeds the size limit")
 
     body = bytes(page)
+    if pdf_source:
+        if len(body) != byte_limit or sha256(body).hexdigest() != expected_digest:
+            raise history4feedException("Reviewed publisher PDF differs from the approved file")
+        return _reviewed_pdf_capture(body)
     article = extract_article_html(body.decode(errors="replace"), publisher_url)
     return article, "text/html", publisher_og_image(body, publisher_url)
+
+
+def _reviewed_pdf_capture(body):
+    if not body.startswith(b"%PDF-") or b"%%EOF" not in body[-4096:]:
+        raise ValueError("Reviewed PDF lacks a PDF header or end marker")
+    payload = b64encode(body).decode("ascii")
+    return f'<html><body id="readabilityBody">{payload}</body></html>', "application/pdf", None
 
 
 def get_reviewed_archive_text(link, timestamp):
@@ -1369,10 +1394,7 @@ def get_reviewed_archive_text(link, timestamp):
                     raise ValueError("Reviewed archive response exceeds the size limit")
             break
     if media_type == "application/pdf":
-        if not page.startswith(b"%PDF-") or b"%%EOF" not in page[-4096:]:
-            raise ValueError("Reviewed archive PDF lacks a PDF header or end marker")
-        payload = b64encode(page).decode("ascii")
-        return f'<html><body id="readabilityBody">{payload}</body></html>', media_type, None
+        return _reviewed_pdf_capture(page)
     article = extract_article_html(page.decode(errors="replace"), link)
     return article, "text/html", publisher_og_image(bytes(page), link)
 
