@@ -13,6 +13,9 @@ from lxml_html_clean import Cleaner
 POSTS_URL = "https://www.wordfence.com/wp-json/wp/v2/posts"
 ARTICLE_PATH = re.compile(r"/blog/[0-9]{4}/[0-9]{2}/([a-z0-9]+(?:-+[a-z0-9]+)*)/?")
 MAX_RESPONSE_BYTES = 2_000_000
+REVIEWED_POST_RESPONSE_LIMITS = {
+    "/blog/2026/12/quarterly-wordpress-threat-intelligence-report-q3-2026": 2_200_000,
+}
 
 
 def article_path(url):
@@ -36,6 +39,7 @@ def fetch_historical_article(url):
     identity = article_path(url)
     if identity is None:
         return None
+    response_limit = REVIEWED_POST_RESPONSE_LIMITS.get(identity[0], MAX_RESPONSE_BYTES)
     params = {
         "slug": identity[1],
         "per_page": 2,
@@ -51,7 +55,7 @@ def fetch_historical_article(url):
             payload = bytearray()
             for chunk in response.iter_content(chunk_size=64_000):
                 payload.extend(chunk)
-                if len(payload) > MAX_RESPONSE_BYTES:
+                if len(payload) > response_limit:
                     return None
         posts = json.loads(payload)
         if not isinstance(posts, list) or len(posts) != 1 or not isinstance(posts[0], dict):
