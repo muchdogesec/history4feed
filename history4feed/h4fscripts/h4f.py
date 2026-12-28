@@ -269,6 +269,11 @@ def extract_article_html(page: str, url: str) -> str:
     if netresec_article:
         return extract_netresec_article(page, url, netresec_article)
     hibp_notice = hibp_notice_path(location)
+    orange_tsai_article = (
+        location.scheme == "https"
+        and location.netloc == "blog.orange.tw"
+        and re.fullmatch(r"/posts/[0-9]{4}-[0-9]{2}-[a-z0-9-]+(?:/index\.html|/)?", location.path)
+    )
     body_xpath = None
     canonical_optional = False
     excluded_body_xpath = ".//nav|.//footer|.//form"
@@ -277,6 +282,13 @@ def extract_article_html(page: str, url: str) -> str:
             '//main//section[contains(concat(" ", normalize-space(@class), " "), " breach-details ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " container ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " row ")]'
+        )
+    elif orange_tsai_article:
+        body_xpath = (
+            '//article[contains(concat(" ", normalize-space(@class), " "), " h-entry ")'
+            ' and ./header/h1[contains(concat(" ", normalize-space(@class), " "), " posttitle ")'
+            ' and normalize-space()]]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " e-content ")]'
         )
     elif (
         location.scheme == "https"
@@ -369,12 +381,16 @@ def extract_article_html(page: str, url: str) -> str:
     if body_xpath:
         document = html.document_fromstring(page, base_url=url)
         canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
+        if orange_tsai_article and not canonicals:
+            canonicals = document.xpath('//head/meta[@property="og:url"]/@content')
         bodies = document.xpath(body_xpath)
-        expected = location._replace(path=location.path.rstrip("/"), query="", fragment="")
+        expected_path = location.path.removesuffix("/index.html") if orange_tsai_article else location.path
+        expected = location._replace(path=expected_path.rstrip("/"), query="", fragment="")
         canonical_matches = canonical_optional and not canonicals
         if len(canonicals) == 1:
             canonical = urlsplit(urljoin(url, canonicals[0]))
-            canonical_matches = canonical._replace(path=canonical.path.rstrip("/")) == expected
+            canonical_path = canonical.path.removesuffix("/index.html") if orange_tsai_article else canonical.path
+            canonical_matches = canonical._replace(path=canonical_path.rstrip("/")) == expected
         if len(bodies) == 1 and canonical_matches:
             body = bodies[0]
             for element in body.xpath(excluded_body_xpath):
@@ -387,11 +403,15 @@ def extract_article_html(page: str, url: str) -> str:
                 )
                 if len(narratives) != 1:
                     raise history4feedException("HIBP capture is missing its breach narrative")
-            if cleaned.xpath(".//p[normalize-space()]"):
+            if cleaned.xpath(".//p[normalize-space()]") or (
+                orange_tsai_article and (cleaned.text_content().strip() or cleaned.xpath(".//img[@src]"))
+            ):
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
         if hibp_notice:
             raise history4feedException("HIBP capture has no unique matching canonical breach body")
+        if orange_tsai_article:
+            raise history4feedException("Orange Tsai capture has no unique matching article body")
 
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
