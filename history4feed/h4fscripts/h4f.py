@@ -274,6 +274,11 @@ def extract_article_html(page: str, url: str) -> str:
         and location.netloc == "blog.orange.tw"
         and re.fullmatch(r"/posts/[0-9]{4}-[0-9]{2}-[a-z0-9-]+(?:/index\.html|/)?", location.path)
     )
+    bushidotoken_article = (
+        location.scheme == "https"
+        and location.netloc == "blog.bushidotoken.net"
+        and re.fullmatch(r"/[0-9]{4}/(?:0[1-9]|1[0-2])/[a-z0-9]+(?:-[a-z0-9]+)*\.html", location.path)
+    )
     body_xpath = None
     canonical_optional = False
     excluded_body_xpath = ".//nav|.//footer|.//form"
@@ -355,6 +360,15 @@ def extract_article_html(page: str, url: str) -> str:
     ):
         body_xpath = '//article[contains(concat(" ", normalize-space(@class), " "), " content-wrapper ")]'
 
+    elif bushidotoken_article:
+        # Older posts use line breaks between paragraphs instead of paragraph tags.
+        body_xpath = (
+            '//article[.//h3[contains(concat(" ", normalize-space(@class), " "), " post-title ")'
+            ' and contains(concat(" ", normalize-space(@class), " "), " entry-title ") and normalize-space()]]'
+            '//div[contains(concat(" ", normalize-space(@class), " "), " post-body ")'
+            ' and contains(concat(" ", normalize-space(@class), " "), " entry-content ")]'
+        )
+
     elif (
         location.scheme == "https"
         and location.netloc == "www.vmray.com"
@@ -422,8 +436,10 @@ def extract_article_html(page: str, url: str) -> str:
                 )
                 if len(narratives) != 1:
                     raise history4feedException("HIBP capture is missing its breach narrative")
-            if cleaned.xpath(".//p[normalize-space()]") or (
-                orange_tsai_article and (cleaned.text_content().strip() or cleaned.xpath(".//img[@src]"))
+            if (
+                cleaned.xpath(".//p[normalize-space()]")
+                or (orange_tsai_article and (cleaned.text_content().strip() or cleaned.xpath(".//img[@src]")))
+                or (bushidotoken_article and len(cleaned.text_content().split()) >= 40)
             ):
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
