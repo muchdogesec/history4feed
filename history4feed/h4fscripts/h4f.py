@@ -357,6 +357,16 @@ def extract_article_html(page: str, url: str) -> str:
 
     elif (
         location.scheme == "https"
+        and location.netloc == "www.vmray.com"
+        and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        body_xpath = (
+            '//div[contains(concat(" ", normalize-space(@class), " "),'
+            ' " elementor-widget-theme-post-content ")]'
+        )
+
+    elif (
+        location.scheme == "https"
         and location.netloc == "www.imperva.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):

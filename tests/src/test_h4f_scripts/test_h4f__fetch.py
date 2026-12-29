@@ -808,6 +808,37 @@ def test_extract_article_html_recovers_ncsc_article_from_short_summary():
         assert extract_article_html(page, "https://other.example/news/test-article") == navigation
 
 
+def test_extract_article_html_preserves_unique_canonical_vmray_editorial_body():
+    from history4feed.h4fscripts.h4f import extract_article_html
+
+    url = "https://www.vmray.com/example-editorial/"
+    summary = "<p>The generic extract contains only the opening paragraph.</p>"
+    article = """
+        <div class="elementor-element elementor-widget-theme-post-content">
+            <p>The generic extract contains only the opening paragraph.</p>
+            <div class="content-wrapper">
+                <h2>Article details</h2>
+                <ul><li><a href="/related/">Related publication</a></li></ul>
+                <table><tr><td>Original value</td></tr></table>
+            </div>
+        </div>
+    """
+    page = f"""
+        <html><head><link rel="canonical" href="{url}"></head>
+        <body><aside>Outside the article</aside>{article}</body></html>
+    """
+    with patch("history4feed.h4fscripts.h4f.ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = summary
+        repaired = extract_article_html(page, url)
+        assert "<h2>Article details</h2>" in repaired
+        assert 'href="https://www.vmray.com/related/"' in repaired
+        assert "<td>Original value</td>" in repaired
+        assert "Outside the article" not in repaired
+        assert extract_article_html(page.replace(url, url + "other"), url) == summary
+        assert extract_article_html(page.replace(article, article + article), url) == summary
+        assert extract_article_html(page, url.replace("www.vmray.com", "example.org")) == summary
+
+
 def test_extract_article_html_preserves_missing_cosmicbytez_list_item():
     from history4feed.h4fscripts.h4f import extract_article_html
 
