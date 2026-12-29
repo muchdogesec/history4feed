@@ -19,6 +19,8 @@ H4F_DEFAULTS: dict[str, any] = {
     "RESTARTABLE_DISCOVERY": False,
     "BACKFILL_QUEUE": None,
     "DRAINING_BACKFILL_QUEUES": (),
+    "REVIEWED_REGISTRATION_DISK_DEVICES": (),
+    "REVIEWED_REGISTRATION_READY_LIMIT": 0,
     "CREATE_POSTS_MAX_LENGTH": 100, # maximum number of posts that can be created in a single request
 }
 
@@ -37,6 +39,8 @@ class History4FeedServerSettings(APISettings):
     RESTARTABLE_DISCOVERY: bool
     BACKFILL_QUEUE: str | None
     DRAINING_BACKFILL_QUEUES: tuple[str, ...]
+    REVIEWED_REGISTRATION_DISK_DEVICES: tuple[str, ...]
+    REVIEWED_REGISTRATION_READY_LIMIT: int
     CREATE_POSTS_MAX_LENGTH: int
     @property
     def user_settings(self):
