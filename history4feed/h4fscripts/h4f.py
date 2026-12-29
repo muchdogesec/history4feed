@@ -1277,6 +1277,27 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        not summary_words
+        and location.scheme == "https"
+        and location.netloc == "blog.railway.com"
+        and not location.query
+        and re.fullmatch(r"/p/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        canonical = document.xpath('/html/head/link[@rel="canonical"]/@href')
+        articles = document.xpath("//article[not(ancestor::article)]")
+        if canonical == [url.rstrip("/")] and len(articles) == 1:
+            titles = articles[0].xpath("./header/h1[normalize-space()]")
+            sections = articles[0].xpath("./section[.//p[normalize-space()]]")
+            if len(titles) == len(sections) == 1 and len(sections[0].text_content().split()) >= 100:
+                capture = html.Element("article")
+                capture.append(titles[0])
+                capture.append(sections[0])
+                cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(capture)
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     amberwolf_footer_only = (
         location.scheme == "https"
         and location.netloc == "blog.amberwolf.com"
