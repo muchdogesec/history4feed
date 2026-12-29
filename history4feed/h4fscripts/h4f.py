@@ -316,11 +316,14 @@ def extract_article_html(page: str, url: str) -> str:
     ):
         body_xpath = (
             '//main[@id="main-content"]'
-            '//article[contains(concat(" ", normalize-space(@class), " "), " snyk:max-w-article ")]'
-            '/div[contains(concat(" ", normalize-space(@class), " "), " snyk:gap-stack-spacious ")]'
+            '//article[contains(concat(" ", normalize-space(@class), " "), " snyk:max-w-article ")'
+            ' or contains(concat(" ", normalize-space(@class), " "), " max-w-article ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " snyk:gap-stack-spacious ")'
+            ' or contains(concat(" ", normalize-space(@class), " "), " gap-stack-spacious ")]'
         )
         excluded_body_xpath += (
-            '|./article[contains(concat(" ", normalize-space(@class), " "), " snyk:group/card ")]'
+            '|./article[contains(concat(" ", normalize-space(@class), " "), " snyk:group/card ")'
+            ' or contains(concat(" ", normalize-space(@class), " "), " group/card ")]'
         )
     elif (
         location.scheme == "https"
