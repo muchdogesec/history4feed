@@ -1098,21 +1098,22 @@ def test_extract_article_html_preserves_security_boulevard_linked_references():
         assert extract_article_html(page, url.replace("/2026/12/", "/feed/")) == summary
 
 
-def test_extract_article_html_selects_current_snyk_canonical_body():
+@pytest.mark.parametrize("prefix", ("snyk:", ""))
+def test_extract_article_html_selects_current_snyk_canonical_body(prefix):
     from history4feed.h4fscripts.h4f import extract_article_html
 
     url = "https://snyk.io/blog/integration-announcement/"
-    body = """
-        <div class="snyk:flex snyk:gap-stack-spacious">
+    body = f"""
+        <div class="{prefix}flex {prefix}gap-stack-spacious">
             <p>Integration documentation and configuration details.</p>
             <figure><img src="/editorial.png"><figcaption>Architecture diagram</figcaption></figure>
             <ul><li><a href="/docs">Integration guide</a></li></ul>
-            <article class="snyk:group/card">Promotional card</article>
+            <article class="{prefix}group/card">Promotional card</article>
         </div>
     """
     page = f"""
         <html><head><link rel="canonical" href="{url}"></head>
-        <body><main id="main-content"><article class="snyk:max-w-article">
+        <body><main id="main-content"><article class="{prefix}max-w-article">
             <header>Page chrome</header>{body}
         </article></main></body></html>
     """
