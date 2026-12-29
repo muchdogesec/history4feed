@@ -319,6 +319,15 @@ def extract_article_html(page: str, url: str) -> str:
         )
     elif (
         location.scheme == "https"
+        and location.netloc == "openai.com"
+        and re.fullmatch(r"/index/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
+    ):
+        # Editorial sections and citations share one article. Generic extraction
+        # can select a single rich-text block and omit the surrounding sections.
+        body_xpath = "//main//article[not(ancestor::article) and .//p[normalize-space()]]"
+
+    elif (
+        location.scheme == "https"
         and location.netloc == "corelight.com"
         and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
