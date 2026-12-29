@@ -1298,6 +1298,24 @@ def extract_article_html(page: str, url: str) -> str:
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
 
+    if (
+        not summary_words
+        and location.scheme == "https"
+        and location.netloc == "taosecurity.blogspot.com"
+        and re.fullmatch(r"/[0-9]{4}/[0-9]{2}/[a-z0-9-]+\.html", location.path)
+    ):
+        document = html.document_fromstring(page, base_url=url)
+        canonical = document.xpath('/html/head/link[@rel="canonical"]/@href')
+        bodies = document.xpath(
+            '//div[contains(concat(" ", normalize-space(@class), " "), " post-body ")]'
+            '[contains(concat(" ", normalize-space(@class), " "), " entry-content ")]'
+        )
+        if canonical == [url] and len(bodies) == 1:
+            cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+            if cleaned.text_content().strip():
+                cleaned.make_links_absolute(url, resolve_base_href=False)
+                return html.tostring(cleaned, encoding="unicode")
+
     amberwolf_footer_only = (
         location.scheme == "https"
         and location.netloc == "blog.amberwolf.com"
