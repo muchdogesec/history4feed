@@ -373,6 +373,29 @@ def test_get_full_text_rejects_empty_article(summary):
             get_full_text(url, use_scrapfly_asp=False)
 
 
+@pytest.mark.parametrize("canonical_matches", [True, False])
+def test_railway_empty_summary_requires_a_matching_canonical_article(canonical_matches):
+    url = "https://blog.railway.com/p/hackathon-winners"
+    canonical = url if canonical_matches else "https://blog.railway.com/p/unrelated"
+    paragraph = "The publisher described the finalists and their independent projects. " * 12
+    page = f"""
+        <html><head><link rel="canonical" href="{canonical}"></head><body>
+        <article><header><h1>Hackathon winners</h1></header>
+        <section><p>{paragraph}</p><a href="/projects">Projects</a></section></article>
+        </body></html>
+    """
+    with patch.object(h4f, "ReadabilityDocument") as readability:
+        readability.return_value.summary.return_value = "<html><body></body></html>"
+        if not canonical_matches:
+            with pytest.raises(history4feedException, match="empty body"):
+                h4f.extract_article_html(page, url)
+            return
+        result = h4f.extract_article_html(page, url)
+    assert "<h1>Hackathon winners</h1>" in result
+    assert paragraph.strip() in result
+    assert 'href="https://blog.railway.com/projects"' in result
+
+
 def test_get_full_text_keeps_image_only_article():
     url = "https://example.com/article"
     summary = '<html><body><img src="https://example.com/article.png"></body></html>'
