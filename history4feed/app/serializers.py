@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers, validators, exceptions
 from .models import AUTO_TITLE_TRAIL, FEED_DESCRIPTION_MAX_LENGTH, Category, Feed, Post, Job, normalize_url, FeedType, title_as_string
 from django.db import models as django_models
@@ -142,6 +143,11 @@ class PostCreateSerializer(PostSerializer):
         def get_default(self):
             return self.context.get('feed_id')
     feed_id = feed_class(default=None)
+
+    def validate_pubdate(self, value):
+        if value > timezone.now():
+            raise serializers.ValidationError("Publication date cannot be in the future.")
+        return value
         
     class Meta:
         model = Post
