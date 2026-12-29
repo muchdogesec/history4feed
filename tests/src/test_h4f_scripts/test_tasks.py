@@ -1010,7 +1010,7 @@ def test_add_post_to_db__logs_failure(jobs):
     job.include_remote_blogs = True
     feed = job.feed
 
-    mdict = PostDict('http://example.com/post', '', '', '', [])
+    mdict = PostDict('http://example.com/post', '', dt(2024, 1, 1, tzinfo=UTC), '', [])
 
     with (
         patch(
