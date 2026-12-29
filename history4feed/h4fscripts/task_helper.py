@@ -896,9 +896,16 @@ def add_post_to_db(
             link=post_dict.link,
         )
         return None
-    categories = post_dict.categories
-    del post_dict.categories
     try:
+        pubdate = models.Post._meta.get_field("pubdate").to_python(post_dict.pubdate)
+        if pubdate is not None:
+            if pubdate.tzinfo is None:
+                pubdate = pubdate.replace(tzinfo=UTC)
+            if pubdate > datetime.now(UTC):
+                return None
+
+        categories = post_dict.categories
+        del post_dict.categories
         # Preserve the existing post ID when a known publisher changes its article URL.
         forever_aliases = forever_security_blog_aliases(db_feed.url, post_dict.link)
         aliases = (
