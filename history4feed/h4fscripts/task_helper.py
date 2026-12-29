@@ -13,7 +13,7 @@ import redis
 from history4feed.h4fscripts.sitemap_helpers import fetch_posts_links_with_serper
 
 from ..app import models
-from . import h4f, wayback_helpers, logger, exceptions, wordfence
+from . import h4f, wayback_helpers, logger, exceptions, retrieval_admission, wordfence
 from datetime import UTC, datetime, timedelta
 from history4feed.app.settings import history4feed_server_settings as settings
 
@@ -22,7 +22,7 @@ from contextlib import contextmanager, nullcontext
 from django.core.cache import cache, caches
 from django.core.cache.backends.redis import RedisCache
 from rest_framework.exceptions import APIException, Throttled
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 
 LOCK_EXPIRE = 60 * 60
@@ -31,6 +31,9 @@ BACKFILL_PUBLISHED_RETRY_DELAY = timedelta(minutes=30)
 HISTORICAL_PATCH_LOCK_DELAY = timedelta(minutes=1)
 HISTORICAL_PATCH_DEFERRED = object()
 PUBLISH_BATCH_SIZE = 32
+DEFERRED_REVIEWED_REGISTRATION = "deferred_reviewed_registration"
+REVIEWED_REGISTRATION_TOKEN = "reviewed_registration_dispatch_token"
+REVIEWED_REGISTRATION_DISPATCH_LOCK = 0x483446524547
 DISCOVERY_SOFT_LIMIT = 840
 DISCOVERY_HARD_LIMIT = 900
 DISCOVERY_RECOVERY_DELAY = timedelta(seconds=DISCOVERY_HARD_LIMIT + 60)
@@ -122,7 +125,8 @@ def new_job(
 def new_patch_posts_job(
     feed: models.Feed, posts: list[models.Post], include_remote_blogs=True,
     *, historical_backfill=False, expected_html_digests: Optional[dict[str, str]] = None,
-    reviewed_archive_timestamps: Optional[dict[str, str]] = None
+    reviewed_archive_timestamps: Optional[dict[str, str]] = None,
+    defer_reviewed_registration=False,
 ):
     extra_data = {
         "use_scrapfly_asp": feed.use_scrapfly_asp,
@@ -144,24 +148,38 @@ def new_patch_posts_job(
         extra_data["reviewed_archive_timestamps"] = reviewed_archive_timestamps.copy()
     if historical_backfill:
         extra_data["historical_backfill"] = True
-    backfill_queue(extra_data)
+    queue = backfill_queue(extra_data)
+    if defer_reviewed_registration:
+        if (
+            not historical_backfill or not is_backfill_queue(queue)
+            or queue != settings.BACKFILL_QUEUE or settings.REVIEWED_REGISTRATION_READY_LIMIT <= 0
+            or not posts or len(set(extra_data["patch_post_ids"])) != len(posts)
+            or any(post.feed_id != feed.id for post in posts)
+        ):
+            raise ValueError("Deferred reviewed registration requires distinct originals in a configured historical lane")
+        extra_data[DEFERRED_REVIEWED_REGISTRATION] = True
     job_obj = models.Job.objects.create(
         feed=feed,
         state=models.JobState.PENDING,
         include_remote_blogs=include_remote_blogs,
         extra_data=extra_data,
-        dispatch_after=datetime.now(UTC) + PUBLISH_RETRY_DELAY,
+        dispatch_after=datetime.now(UTC) + (timedelta() if defer_reviewed_registration else PUBLISH_RETRY_DELAY),
     )
-    transaction.on_commit(partial(publish_retrieval, job_obj))
+    if not defer_reviewed_registration:
+        transaction.on_commit(partial(publish_retrieval, job_obj))
     return job_obj
 
 
 def publish_retrieval(job):
     queue = job.extra_data.get("worker_queue")
     if "patch_post_ids" in job.extra_data:
-        task = create_celery_tasks_for_post_patch.si(
-            job.id, job.extra_data["patch_post_ids"]
-        ).set(queue=queue)
+        token = job.extra_data.get(REVIEWED_REGISTRATION_TOKEN)
+        if job.extra_data.get(DEFERRED_REVIEWED_REGISTRATION) is True and not token:
+            return
+        args = [job.id, job.extra_data["patch_post_ids"]]
+        if token:
+            args.append(token)
+        task = create_celery_tasks_for_post_patch.si(*args).set(queue=queue)
     else:
         task = (
             start_job.s(job.id).set(queue=queue)
@@ -185,6 +203,10 @@ def recover_pending_retrieval_jobs():
     with transaction.atomic():
         jobs = (
             models.Job.objects.filter(state=models.JobState.PENDING, dispatch_after__lte=now)
+            .exclude(
+                Q(extra_data__has_key=DEFERRED_REVIEWED_REGISTRATION)
+                & Q(**{f"extra_data__{DEFERRED_REVIEWED_REGISTRATION}": True})
+            )
             .select_for_update(skip_locked=True)
             .prefetch_related("feed")
             .order_by("dispatch_after", "pk")[:PUBLISH_BATCH_SIZE]
@@ -204,6 +226,58 @@ def recover_pending_retrieval_jobs():
             job.dispatch_after = now + PUBLISH_RETRY_DELAY
             job.save(update_fields=["dispatch_after"])
             transaction.on_commit(lambda job=job: publish_retrieval(job), robust=True)
+    recover_reviewed_registration_jobs(now)
+
+
+def recover_reviewed_registration_jobs(now):
+    queue = settings.BACKFILL_QUEUE
+    limit = settings.REVIEWED_REGISTRATION_READY_LIMIT
+    if not queue or limit <= 0:
+        return
+    reviewed_jobs = models.Job.objects.filter(
+        state=models.JobState.PENDING, extra_data__worker_queue=queue,
+        **{f"extra_data__{DEFERRED_REVIEWED_REGISTRATION}": True},
+    )
+    due = reviewed_jobs.filter(dispatch_after__lte=now)
+    if not due.exists():
+        return
+
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [REVIEWED_REGISTRATION_DISPATCH_LOCK])
+            if not cursor.fetchone()[0]:
+                return
+        depth = retrieval_admission.ready_queue_depth(celery.current_app, queue)
+        if depth is None or depth >= limit:
+            return
+        reserved = reviewed_jobs.filter(
+            dispatch_after__gt=now, extra_data__has_key=REVIEWED_REGISTRATION_TOKEN,
+        ).count()
+        budget = limit - depth - reserved
+        if budget <= 0:
+            return
+        admitted = 0
+        for job in due.select_for_update(skip_locked=True).order_by("dispatch_after", "pk")[:PUBLISH_BATCH_SIZE]:
+            owner = cache.get(get_lock_id(job.feed))
+            expected = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
+            if owner is not None and owner != expected:
+                defer_reviewed_registration(job, now)
+                continue
+            job.extra_data[REVIEWED_REGISTRATION_TOKEN] = str(uuid4())
+            job.extra_data.pop("patch_publish_after", None)
+            job.dispatch_after = now + PUBLISH_RETRY_DELAY
+            job.save(update_fields=["dispatch_after", "extra_data"])
+            transaction.on_commit(partial(publish_retrieval, job), robust=True)
+            admitted += 1
+            if admitted >= budget:
+                break
+
+
+def defer_reviewed_registration(job, now):
+    job.extra_data.pop(REVIEWED_REGISTRATION_TOKEN, None)
+    job.extra_data.pop("patch_publish_after", None)
+    job.dispatch_after = now + HISTORICAL_PATCH_LOCK_DELAY
+    job.save(update_fields=["dispatch_after", "extra_data"])
 
 
 def fulltext_recovery_delay():
@@ -325,9 +399,15 @@ def publish_post_patch(job, task, queue, claimed_extra):
 
 @shared_task
 @transaction.atomic
-def create_celery_tasks_for_post_patch(job_id, post_ids):
+def create_celery_tasks_for_post_patch(job_id, post_ids, registration_token=None):
     job_obj = models.Job.objects.select_for_update().get(pk=job_id)
     if job_obj.state != models.JobState.PENDING:
+        return
+    if job_obj.extra_data.get(DEFERRED_REVIEWED_REGISTRATION) is True and (
+        not registration_token
+        or job_obj.extra_data.get(REVIEWED_REGISTRATION_TOKEN) != registration_token
+        or post_ids != job_obj.extra_data["patch_post_ids"]
+    ):
         return
     queue = job_obj.extra_data.get("worker_queue")
     claimed_extra = None
@@ -356,8 +436,9 @@ def create_celery_tasks_for_post_patch(job_id, post_ids):
         ft_jobs.append(retrieve_full_text.si(ft_job.pk).set(queue=queue))
     chain = celery.chain(ft_jobs)
     chain.stamp(job_id=str(job_obj.id))
+    begin = start_post_job.si(job_obj.id, registration_token) if registration_token else start_post_job.si(job_obj.id)
     task = (
-        start_post_job.si(job_obj.id).set(queue=queue)
+        begin.set(queue=queue)
         | chain
         | collect_and_schedule_removal.si(job_obj.pk).set(queue=queue)
     )
@@ -365,18 +446,32 @@ def create_celery_tasks_for_post_patch(job_id, post_ids):
     transaction.on_commit(partial(publish_post_patch, job_obj, task, queue, claimed_extra))
 
 
-def claim_initial_retrieval(job_id, *, patch_job=False):
+def claim_initial_retrieval(job_id, *, patch_job=False, registration_token=None, disk_available=False):
     with transaction.atomic():
         job = models.Job.objects.select_for_update().get(pk=job_id)
+        reviewed_registration = job.extra_data.get(DEFERRED_REVIEWED_REGISTRATION) is True
         if job.is_cancelled() and patch_job:
             job.info = "job cancelled while in queue"
             job.save(update_fields=["info"])
-            return None
+            return HISTORICAL_PATCH_DEFERRED if reviewed_registration else None
         if job.state != models.JobState.PENDING:
             raise Ignore()
+        if reviewed_registration:
+            if (
+                not patch_job or not registration_token
+                or job.extra_data.get(REVIEWED_REGISTRATION_TOKEN) != registration_token
+            ):
+                raise Ignore()
+            if not disk_available:
+                defer_reviewed_registration(job, datetime.now(UTC))
+                logger.info("Reviewed historical registration %s deferred by its worker disk guard", job.pk)
+                return HISTORICAL_PATCH_DEFERRED
         if patch_job or job.dispatch_after is not None:
             owner = {"feed_id": str(job.feed_id), "job_id": str(job.id)}
             if cache.get(get_lock_id(job.feed)) != owner and not queue_lock(job.feed, job):
+                if reviewed_registration:
+                    defer_reviewed_registration(job, datetime.now(UTC))
+                    return HISTORICAL_PATCH_DEFERRED
                 if (
                     patch_job
                     and job.dispatch_after is not None
@@ -412,8 +507,21 @@ def claim_initial_retrieval(job_id, *, patch_job=False):
 
 
 @shared_task(bind=True, default_retry_delay=10)
-def start_post_job(self: CeleryTask, job_id):
-    job = claim_initial_retrieval(job_id, patch_job=True)
+def start_post_job(self: CeleryTask, job_id, registration_token=None):
+    disk_available = False
+    if registration_token and models.Job.objects.filter(
+        pk=job_id, state=models.JobState.PENDING,
+        **{
+            f"extra_data__{DEFERRED_REVIEWED_REGISTRATION}": True,
+            f"extra_data__{REVIEWED_REGISTRATION_TOKEN}": registration_token,
+        },
+    ).exists():
+        disk_available = retrieval_admission.reviewed_registration_disk_available(
+            settings.REVIEWED_REGISTRATION_DISK_DEVICES,
+        )
+    job = claim_initial_retrieval(
+        job_id, patch_job=True, registration_token=registration_token, disk_available=disk_available,
+    )
     if job is HISTORICAL_PATCH_DEFERRED:
         # A successful Celery result would advance the blocked chain.
         raise Ignore()
@@ -676,6 +784,7 @@ def wake_next_historical_patch(feed_id):
                 extra_data__has_key="patch_post_ids",
             )
             .exclude(extra_data__has_key="patch_publish_after")
+            .exclude(extra_data__has_key=REVIEWED_REGISTRATION_TOKEN)
             .order_by("dispatch_after", "pk")
             .first()
         )
