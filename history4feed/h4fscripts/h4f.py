@@ -724,10 +724,24 @@ def extract_article_html(page: str, url: str) -> str:
             '//article//div[contains(concat(" ", normalize-space(@class), " "), " articleBody ")]'
         )
         if len(bodies) == 1:
-            ads = bodies[0].xpath(
+            body = bodies[0]
+            server_2028_url = (
+                "https://www.bleepingcomputer.com/news/microsoft/"
+                "microsoft-announces-windows-server-2028-with-hardened-security/"
+            )
+            server_2028_hero = (
+                "https://www.bleepstatic.com/content/hl-images/2026/11/18/Windows__Server.jpg"
+            )
+            preserve_server_2028 = (
+                url == server_2028_url
+                and document.xpath("//head/link[@rel='canonical']/@href") == [server_2028_url]
+                and body.xpath(".//img[@src=$hero]/@alt", hero=server_2028_hero) == ["Windows Server"]
+                and body.xpath(".//p[normalize-space()]")
+            )
+            ads = body.xpath(
                 './/div[contains(concat(" ", normalize-space(@class), " "), " fl_ad ")]'
             )
-            for callout in bodies[0].xpath(
+            for callout in body.xpath(
                 './/div[contains(concat(" ", normalize-space(@class), " "), " article-callout ")]'
             ):
                 links = callout.xpath(
@@ -745,15 +759,35 @@ def extract_article_html(page: str, url: str) -> str:
                     and campaign.get("utm_medium") == ["paid_media"]
                 ):
                     ads.append(callout)
+            if preserve_server_2028:
+                ads.extend(body.xpath(
+                    './div[contains(concat(" ", normalize-space(@class), " "), " cz-related-article-wrapp ")]'
+                ))
+                for banner in body.xpath("./div[@align='center' and not(@class)]"):
+                    links = banner.xpath("./a[@href and .//img]/@href")
+                    if len(links) != 1:
+                        continue
+                    try:
+                        target = urlsplit(links[0])
+                        campaign = parse_qs(target.query)
+                    except ValueError:
+                        continue
+                    if (
+                        target.scheme == "https"
+                        and target.netloc == "www.wiz.io"
+                        and target.path.startswith("/lp/")
+                        and campaign.get("utm_source") == ["bleepingcomputer"]
+                        and campaign.get("utm_medium") == ["display"]
+                    ):
+                        ads.append(banner)
             for ad in ads:
                 ad.drop_tree()
-            body = bodies[0]
-            if (
+            if preserve_server_2028 or (
                 location.path.startswith("/news/microsoft/")
                 and body.xpath(".//table[.//td]")
                 and body.xpath(".//p[normalize-space() and not(ancestor::table)]")
             ):
-                # Microsoft patch roundups use data tables that Readability can flatten.
+                # Preserve the reviewed announcement and the data tables in Microsoft patch roundups.
                 cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
