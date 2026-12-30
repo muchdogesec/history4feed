@@ -271,9 +271,41 @@ REVIEWED_RECORDED_FUTURE_PATHS = frozenset({
     "/research/russia-creates-no-win-situation-western-companies",
     "/blog/next-evolution-recorded-future-ai-powering-threat-intelligence",
 })
+RECORDED_FUTURE_LEGACY_PATHS = {
+    "/" + path.rsplit("/", 1)[-1]: path for path in REVIEWED_RECORDED_FUTURE_PATHS
+}
+RECORDED_FUTURE_RESPONSE_LIMIT = 2_000_000
 RECORDED_FUTURE_MEDIA_HOSTS = frozenset({
     "www.recordedfuture.com", "assets.recordedfuture.com", "resources.recordedfuture.com",
 })
+
+
+def fetch_reviewed_recorded_future_article(link):
+    location = urlsplit(link)
+    path = location.path.rstrip("/")
+    if (
+        location.scheme != "https" or location.netloc != "www.recordedfuture.com"
+        or location.query or location.fragment
+        or path not in RECORDED_FUTURE_LEGACY_PATHS
+    ):
+        return None
+    canonical = "https://www.recordedfuture.com" + RECORDED_FUTURE_LEGACY_PATHS[path]
+    try:
+        with requests.get(canonical, allow_redirects=False, stream=True, timeout=(3, 8)) as response:
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if response.status_code != 200 or media_type != "text/html":
+                return None
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                body.extend(chunk)
+                if len(body) > RECORDED_FUTURE_RESPONSE_LIMIT:
+                    return None
+        article = recorded_future_article(body.decode("utf-8"), canonical) if body else None
+    except (requests.RequestException, ValueError, html.etree.ParserError):
+        return None
+    if article is None:
+        return None
+    return article, bytes(body), canonical
 
 
 def recorded_future_media_url(value, base_url):
@@ -1579,6 +1611,10 @@ def get_publisher_preview(link, use_scrapfly_asp):
 
 def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
+        reviewed = fetch_reviewed_recorded_future_article(link)
+        if reviewed is not None:
+            article, page, url = reviewed
+            return article, "text/html", publisher_og_image(page, url) if include_image else None
         (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
         requested_notice = hibp_notice_path(urlsplit(link))
         if requested_notice and hibp_notice_path(urlsplit(url)) != requested_notice:

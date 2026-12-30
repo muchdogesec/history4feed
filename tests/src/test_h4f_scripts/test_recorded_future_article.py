@@ -9,7 +9,7 @@ LEGACY = "https://www.recordedfuture.com/navigating-2024s-geopolitical-fault-lin
 
 BODY = """
 <main>
-  <h1>Fixture research note</h1>
+  <h1>Réunion research note</h1>
   <p>The first editorial paragraph gives the scope.</p>
   <figure>
     <picture>
@@ -34,16 +34,34 @@ def page(body=BODY, canonical=CANONICAL):
 
 
 def test_recorded_future_uses_resolved_canonical_body_and_preserves_responsive_media(monkeypatch):
-    def fetch(link, *, use_scrapfly_asp):
-        assert link == LEGACY and not use_scrapfly_asp
-        return page().encode(), "text/html", CANONICAL
+    class FirstPartyResponse:
+        status_code = 200
+        headers = {"content-type": "text/html; charset=utf-8"}
 
-    monkeypatch.setattr(h4f, "fetch_page_with_retries", fetch)
-    result, media_type, _ = h4f.get_full_text_with_preview(LEGACY, use_scrapfly_asp=False)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def iter_content(self, *, chunk_size):
+            yield page().encode()
+
+    def fetch(url, *, allow_redirects, stream, timeout):
+        assert url == CANONICAL and not allow_redirects and stream
+        return FirstPartyResponse()
+
+    def no_proxy(*args, **kwargs):
+        pytest.fail("Verified first-party capture should not use the proxy")
+
+    monkeypatch.setattr(h4f.requests, "get", fetch)
+    monkeypatch.setattr(h4f, "fetch_page_with_retries", no_proxy)
+    result, media_type, _ = h4f.get_full_text_with_preview(LEGACY, use_scrapfly_asp=True)
 
     capture = html.fromstring(result)
     assert media_type == "text/html"
     assert capture.tag == "main"
+    assert capture.xpath(".//h1/text()") == ["Réunion research note"]
     assert capture.xpath(".//p/text()") == [
         "The first editorial paragraph gives the scope.",
         "The second editorial paragraph links to the ",
