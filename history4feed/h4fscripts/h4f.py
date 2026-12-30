@@ -263,8 +263,84 @@ def extract_netresec_article(page: str, url: str, article_query: str) -> str:
     return html.tostring(cleaned, encoding="unicode")
 
 
+REVIEWED_RECORDED_FUTURE_PATHS = frozenset({
+    "/research/navigating-2024s-geopolitical-fault-lines",
+    "/research/black-friday-trends-insights-mitigating-online-shopping-scams",
+    "/blog/black-history-month-2024",
+    "/research/2023-annual-report",
+    "/research/russia-creates-no-win-situation-western-companies",
+    "/blog/next-evolution-recorded-future-ai-powering-threat-intelligence",
+})
+RECORDED_FUTURE_MEDIA_HOSTS = frozenset({
+    "www.recordedfuture.com", "assets.recordedfuture.com", "resources.recordedfuture.com",
+})
+
+
+def recorded_future_media_url(value, base_url):
+    resolved = urljoin(base_url, value)
+    location = urlsplit(resolved)
+    if location.scheme != "https" or location.netloc not in RECORDED_FUTURE_MEDIA_HOSTS:
+        raise ValueError("Recorded Future article has an unexpected media origin")
+    return resolved
+
+
+def recorded_future_article(page, url):
+    document = html.document_fromstring(page, base_url=url)
+    canonicals = document.xpath('/html/head/link[@rel="canonical"]/@href')
+    bodies = document.xpath("/html/body/main")
+    if (
+        canonicals not in ([url.rstrip("/")], [url.rstrip("/") + "/"])
+        or len(bodies) != 1
+        or len(bodies[0].xpath('.//h1[normalize-space()]')) != 1
+        or not bodies[0].xpath('.//p[normalize-space()]')
+    ):
+        return None
+    body = bodies[0]
+    for element in body.xpath(".//nav|.//footer|.//form"):
+        element.drop_tree()
+    cleaner = Cleaner(
+        style=True,
+        safe_attrs_only=True,
+        safe_attrs=html.defs.safe_attrs | {"srcset", "sizes", "media", "loading", "decoding"},
+        allow_tags=html.defs.tags | {"main", "picture"},
+        remove_unknown_tags=False,
+    )
+    cleaned = cleaner.clean_html(body)
+    try:
+        for element in cleaned.xpath(".//picture"):
+            # libxml's HTML parser nests source elements. Restore HTML picture
+            # order before serializing the responsive variants and fallback image.
+            for child in element.xpath(".//source|.//img"):
+                element.append(child)
+        for element in cleaned.xpath(".//img[@src]"):
+            element.set("src", recorded_future_media_url(element.get("src"), url))
+        for element in cleaned.xpath(".//source[@srcset]|.//img[@srcset]"):
+            candidates = []
+            for candidate in element.get("srcset").split(","):
+                fields = candidate.split()
+                if not 1 <= len(fields) <= 2:
+                    return None
+                if len(fields) == 2 and not re.fullmatch(r"(?:[1-9][0-9]*w|[0-9]+(?:[.][0-9]+)?x)", fields[1]):
+                    return None
+                candidates.append(" ".join([recorded_future_media_url(fields[0], url), *fields[1:]]))
+            element.set("srcset", ", ".join(candidates))
+    except ValueError:
+        return None
+
+    cleaned.make_links_absolute(url, resolve_base_href=False)
+    return html.tostring(cleaned, encoding="unicode")
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.recordedfuture.com"
+        and not location.query and not location.fragment
+        and location.path.rstrip("/") in REVIEWED_RECORDED_FUTURE_PATHS
+        and (article := recorded_future_article(page, url)) is not None
+    ):
+        return article
     netresec_article = netresec_article_query(location)
     if netresec_article:
         return extract_netresec_article(page, url, netresec_article)
