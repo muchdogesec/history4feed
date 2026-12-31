@@ -15,6 +15,7 @@ def test_nviso_preserves_article_footnotes_and_excludes_publisher_widgets():
         </li></ol>
         <div class="ppseries-nav-landmark">Series navigation</div>
         <div class="eeat-multiple-authors">Author widget</div>
+        <div class="eeat-author-box" id="eeat-author-box-session">Dynamic author widget</div>
         <div class="sharedaddy">Sharing widget</div>
       </div></article>
     </body></html>
@@ -24,5 +25,5 @@ def test_nviso_preserves_article_footnotes_and_excludes_publisher_widgets():
     assert capture.xpath(".//p/a/@href") == [url + "#reference-1"]
     assert capture.xpath(".//img/@src") == ["https://blog.nviso.eu/figure.png"]
     assert not any(widget in capture.text_content() for widget in (
-        "Series navigation", "Author widget", "Sharing widget",
+        "Series navigation", "Author widget", "Dynamic author widget", "Sharing widget",
     ))
