@@ -414,6 +414,22 @@ def extract_article_html(page: str, url: str) -> str:
             '/div[contains(concat(" ", normalize-space(@class), " "), " field--name-body ")]'
         )
 
+    elif (
+        location.scheme == "https"
+        and location.netloc == "flashpoint.io"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        # Keep the publisher lead and hero within the canonical article body.
+        body_xpath = (
+            '//main//article[contains(concat(" ", normalize-space(@class), " "), " blog-single__entry ")'
+            ' and .//h1[normalize-space()] and .//p[normalize-space()]]'
+        )
+        for chrome in ("breadcrumb", "author", "share", "toc", "cta-copy", "related"):
+            excluded_body_xpath += (
+                '|.//*[contains(concat(" ", normalize-space(@class), " "), '
+                f'" blog-single__{chrome} ")]'
+            )
+
     if body_xpath:
         document = html.document_fromstring(page, base_url=url)
         canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
