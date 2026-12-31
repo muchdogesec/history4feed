@@ -308,6 +308,7 @@ def extract_article_html(page: str, url: str) -> str:
         excluded_body_xpath += (
             '|./*[contains(concat(" ", normalize-space(@class), " "), " ppseries-nav-landmark ")]'
             '|./*[contains(concat(" ", normalize-space(@class), " "), " eeat-multiple-authors ")]'
+            '|./*[contains(concat(" ", normalize-space(@class), " "), " eeat-author-box ")]'
             '|./*[contains(concat(" ", normalize-space(@class), " "), " sharedaddy ")]'
         )
     elif (
