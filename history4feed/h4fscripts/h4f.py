@@ -297,6 +297,21 @@ def extract_article_html(page: str, url: str) -> str:
         )
     elif (
         location.scheme == "https"
+        and location.netloc == "blog.nviso.eu"
+        and re.fullmatch(r"/[0-9]{4}/[0-9]{2}/[0-9]{2}/[a-z0-9-]+/?", location.path)
+    ):
+        # Readability drops WordPress's footnotes even when the narrative survives.
+        body_xpath = (
+            '//article[not(ancestor::article)]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " entry-content ")]'
+        )
+        excluded_body_xpath += (
+            '|./*[contains(concat(" ", normalize-space(@class), " "), " ppseries-nav-landmark ")]'
+            '|./*[contains(concat(" ", normalize-space(@class), " "), " eeat-multiple-authors ")]'
+            '|./*[contains(concat(" ", normalize-space(@class), " "), " sharedaddy ")]'
+        )
+    elif (
+        location.scheme == "https"
         and location.netloc == "www.404media.co"
         and re.fullmatch(r"/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
     ):
