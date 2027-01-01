@@ -311,6 +311,19 @@ def extract_datadog_event(page, url, path):
     return html.tostring(body, encoding="unicode")
 
 
+def openssf_openjs_announcement(location):
+    return (
+        location.scheme == "https"
+        and location.netloc == "openssf.org"
+        and location.path.removesuffix("/") == (
+            "/press-release/2023/11/01/"
+            "openjs-foundation-warns-consumer-privacy-and-security-at-risk-in-three-quarters-of-a-billion-websites"
+        )
+        and not location.query
+        and not location.fragment
+    )
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     datadog_event = datadog_event_path(location)
@@ -320,6 +333,7 @@ def extract_article_html(page: str, url: str) -> str:
     if netresec_article:
         return extract_netresec_article(page, url, netresec_article)
     hibp_notice = hibp_notice_path(location)
+    openjs_announcement = openssf_openjs_announcement(location)
     orange_tsai_article = (
         location.scheme == "https"
         and location.netloc == "blog.orange.tw"
@@ -343,6 +357,16 @@ def extract_article_html(page: str, url: str) -> str:
             '//main//section[contains(concat(" ", normalize-space(@class), " "), " breach-details ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " container ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " row ")]'
+        )
+    elif openjs_announcement:
+        # Readability drops the published resource list from this WordPress press release.
+        body_xpath = (
+            '//article[@id="post-3807"'
+            ' and contains(concat(" ", normalize-space(@class), " "), " category-blog ")'
+            ' and contains(concat(" ", normalize-space(@class), " "), " category-press-release ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " inner-wrap ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " post-content ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " content-inner ")]'
         )
     elif orange_tsai_article:
         body_xpath = (
@@ -560,6 +584,8 @@ def extract_article_html(page: str, url: str) -> str:
             raise history4feedException("Orange Tsai capture has no unique matching article body")
         if truesec_article:
             raise history4feedException("Truesec capture has no unique matching canonical article body")
+        if openjs_announcement:
+            raise history4feedException("OpenSSF announcement has no unique matching canonical article body")
 
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
@@ -1640,6 +1666,8 @@ def get_publisher_preview(link, use_scrapfly_asp):
 def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
         (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
+        if openssf_openjs_announcement(urlsplit(link)) and not openssf_openjs_announcement(urlsplit(url)):
+            raise history4feedException("OpenSSF announcement resolved to a different article")
         requested_datadog_event = datadog_event_path(urlsplit(link))
         if requested_datadog_event and datadog_event_path(urlsplit(url)) != requested_datadog_event:
             raise history4feedException("Datadog event capture resolved to a different article")
