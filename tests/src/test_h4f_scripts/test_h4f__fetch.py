@@ -2126,3 +2126,53 @@ def test_horizon3_advisory_requires_unique_matching_body(canonical, copies, matc
         assert "Get a demo" not in result
     else:
         assert "Fallback" in result
+
+
+def test_extract_article_html_keeps_ibm_interview_questions_answers_and_editorial_media():
+    url = "https://www.ibm.com/think/x-force/cyber-frontlines-greg-tkaczyk"
+    source = f"""
+    <html><head><link rel="canonical" href="{url}"></head><body>
+      <main>
+        <div class="body-article-8"><div class="cmp-container">
+          <div class="author-byline">Duplicate outer byline</div>
+          <div class="rich-text text"><p>Introduction to the interview.</p></div>
+          <div class="image-dm image">
+            <img src="/portrait.jpg" alt="Interview portrait"
+                 srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+          </div>
+          <div class="standalone-title enhanced-title"><h2>What is your role?</h2></div>
+          <div class="rich-text text"><p>I help teams prepare for incidents.</p></div>
+          <div class="article-content-slot"><p>Unrelated promotion.</p></div>
+          <div class="link button"><a href="/think/x-force/cyber-frontlines-next">Next interview</a></div>
+          <div class="share-module">Link copied</div>
+        </div></div>
+      </main>
+    </body></html>
+    """
+    result = h4f.html.fromstring(h4f.extract_article_html(source, url))
+
+    assert result.xpath(".//h2/text()") == ["What is your role?"]
+    assert result.xpath(".//p/text()") == ["Introduction to the interview.",
+                                          "I help teams prepare for incidents."]
+    assert result.xpath(".//img/@src") == ["https://www.ibm.com/portrait.jpg"]
+    assert result.xpath(".//a/@href") == ["https://www.ibm.com/think/x-force/cyber-frontlines-next"]
+    assert "Duplicate outer byline" not in result.text_content()
+    assert "Link copied" not in result.text_content()
+
+
+@pytest.mark.parametrize("canonical,question", [
+    ("https://www.ibm.com/think/x-force/different-article", "<h2>What is your role?</h2>"),
+    ("https://www.ibm.com/think/x-force/cyber-frontlines-norman-dorsch", ""),
+])
+def test_extract_article_html_rejects_unverified_ibm_interview_capture(canonical, question):
+    url = "https://www.ibm.com/think/x-force/cyber-frontlines-norman-dorsch"
+    source = f"""
+    <html><head><link rel="canonical" href="{canonical}"></head><body>
+      <div class="body-article-8"><div class="cmp-container">
+        <div class="standalone-title enhanced-title">{question}</div>
+        <div class="rich-text text"><p>Saved content.</p></div>
+      </div></div>
+    </body></html>
+    """
+    with pytest.raises(h4f.history4feedException, match="IBM interview capture"):
+        h4f.extract_article_html(source, url)
