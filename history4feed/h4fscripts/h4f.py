@@ -324,6 +324,16 @@ def openssf_openjs_announcement(location):
     )
 
 
+def is_gdata_security_trends_2020(location):
+    return (
+        location.scheme == "https"
+        and location.netloc == "blog.gdatasoftware.com"
+        and location.path == "/2019/12/35671-early-detection-and-repulsion-of-dangerous-attacks"
+        and not location.query
+        and not location.fragment
+    )
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
     datadog_event = datadog_event_path(location)
@@ -334,6 +344,7 @@ def extract_article_html(page: str, url: str) -> str:
         return extract_netresec_article(page, url, netresec_article)
     hibp_notice = hibp_notice_path(location)
     openjs_announcement = openssf_openjs_announcement(location)
+    gdata_security_trends_2020 = is_gdata_security_trends_2020(location)
     orange_tsai_article = (
         location.scheme == "https"
         and location.netloc == "blog.orange.tw"
@@ -377,6 +388,15 @@ def extract_article_html(page: str, url: str) -> str:
             '/div[contains(concat(" ", normalize-space(@class), " "), " inner-wrap ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " post-content ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " content-inner ")]'
+        )
+    elif gdata_security_trends_2020:
+        # Readability drops this article's published hero and contributor portraits.
+        body_xpath = (
+            '//main[.//h1[contains(concat(" ", normalize-space(@class), " "), " nm-article-title ")'
+            ' and normalize-space()]]'
+            '//div[contains(concat(" ", normalize-space(@class), " "), " nm-article-blog ")'
+            ' and ./p[contains(concat(" ", normalize-space(@class), " "), " nm-article-teaser ")]'
+            ' and ./div[contains(concat(" ", normalize-space(@class), " "), " nm-article-content ")]]'
         )
     elif ibm_editorial_interview:
         # Readability retains many answers but drops the separate interview questions.
@@ -585,6 +605,15 @@ def extract_article_html(page: str, url: str) -> str:
             for element in body.xpath(excluded_body_xpath):
                 element.drop_tree()
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+            if gdata_security_trends_2020:
+                illustrations = [urlsplit(urljoin(url, src)) for src in cleaned.xpath(".//img/@src")]
+                if len(illustrations) != 7 or len({asset.path for asset in illustrations}) != 7 or any(
+                    asset.scheme != "https"
+                    or asset.netloc != location.netloc
+                    or not asset.path.startswith("/fileadmin/_processed_/")
+                    for asset in illustrations
+                ):
+                    raise history4feedException("G DATA trends capture is missing its hero or contributor portraits")
             if ibm_editorial_interview and not cleaned.xpath(".//h2[normalize-space()]|.//h3[normalize-space()]"):
                 raise history4feedException("IBM interview capture has no questions")
             if hibp_notice:
@@ -609,6 +638,9 @@ def extract_article_html(page: str, url: str) -> str:
             raise history4feedException("Truesec capture has no unique matching canonical article body")
         if openjs_announcement:
             raise history4feedException("OpenSSF announcement has no unique matching canonical article body")
+
+        if gdata_security_trends_2020:
+            raise history4feedException("G DATA trends capture has no unique matching canonical article body")
 
         if ibm_editorial_interview:
             raise history4feedException("IBM interview capture has no unique matching canonical article body")
@@ -1692,6 +1724,8 @@ def get_publisher_preview(link, use_scrapfly_asp):
 def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
         (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
+        if is_gdata_security_trends_2020(urlsplit(link)) and not is_gdata_security_trends_2020(urlsplit(url)):
+            raise history4feedException("G DATA trends capture resolved to a different article")
         if openssf_openjs_announcement(urlsplit(link)) and not openssf_openjs_announcement(urlsplit(url)):
             raise history4feedException("OpenSSF announcement resolved to a different article")
         requested_datadog_event = datadog_event_path(urlsplit(link))
