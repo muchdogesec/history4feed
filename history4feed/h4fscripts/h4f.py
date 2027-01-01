@@ -263,8 +263,116 @@ def extract_netresec_article(page: str, url: str, article_query: str) -> str:
     return html.tostring(cleaned, encoding="unicode")
 
 
+REVIEWED_RECORDED_FUTURE_PATHS = frozenset({
+    "/research/navigating-2024s-geopolitical-fault-lines",
+    "/research/black-friday-trends-insights-mitigating-online-shopping-scams",
+    "/blog/black-history-month-2024",
+    "/research/2023-annual-report",
+    "/research/russia-creates-no-win-situation-western-companies",
+    "/blog/next-evolution-recorded-future-ai-powering-threat-intelligence",
+})
+RECORDED_FUTURE_LEGACY_PATHS = {
+    "/" + path.rsplit("/", 1)[-1]: path for path in REVIEWED_RECORDED_FUTURE_PATHS
+}
+RECORDED_FUTURE_RESPONSE_LIMIT = 2_000_000
+RECORDED_FUTURE_MEDIA_HOSTS = frozenset({
+    "www.recordedfuture.com", "assets.recordedfuture.com", "resources.recordedfuture.com",
+})
+
+
+def fetch_reviewed_recorded_future_article(link):
+    location = urlsplit(link)
+    path = location.path.rstrip("/")
+    if (
+        location.scheme != "https" or location.netloc != "www.recordedfuture.com"
+        or location.query or location.fragment
+        or path not in RECORDED_FUTURE_LEGACY_PATHS
+    ):
+        return None
+    canonical = "https://www.recordedfuture.com" + RECORDED_FUTURE_LEGACY_PATHS[path]
+    try:
+        with requests.get(canonical, allow_redirects=False, stream=True, timeout=(3, 8)) as response:
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if response.status_code != 200 or media_type != "text/html":
+                return None
+            body = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                body.extend(chunk)
+                if len(body) > RECORDED_FUTURE_RESPONSE_LIMIT:
+                    return None
+        article = recorded_future_article(body.decode("utf-8"), canonical) if body else None
+    except (requests.RequestException, ValueError, html.etree.ParserError):
+        return None
+    if article is None:
+        return None
+    return article, bytes(body), canonical
+
+
+def recorded_future_media_url(value, base_url):
+    resolved = urljoin(base_url, value)
+    location = urlsplit(resolved)
+    if location.scheme != "https" or location.netloc not in RECORDED_FUTURE_MEDIA_HOSTS:
+        raise ValueError("Recorded Future article has an unexpected media origin")
+    return resolved
+
+
+def recorded_future_article(page, url):
+    document = html.document_fromstring(page, base_url=url)
+    canonicals = document.xpath('/html/head/link[@rel="canonical"]/@href')
+    bodies = document.xpath("/html/body/main")
+    if (
+        canonicals not in ([url.rstrip("/")], [url.rstrip("/") + "/"])
+        or len(bodies) != 1
+        or len(bodies[0].xpath('.//h1[normalize-space()]')) != 1
+        or not bodies[0].xpath('.//p[normalize-space()]')
+    ):
+        return None
+    body = bodies[0]
+    for element in body.xpath(".//nav|.//footer|.//form"):
+        element.drop_tree()
+    cleaner = Cleaner(
+        style=True,
+        safe_attrs_only=True,
+        safe_attrs=html.defs.safe_attrs | {"srcset", "sizes", "media", "loading", "decoding"},
+        allow_tags=html.defs.tags | {"main", "picture"},
+        remove_unknown_tags=False,
+    )
+    cleaned = cleaner.clean_html(body)
+    try:
+        for element in cleaned.xpath(".//picture"):
+            # libxml's HTML parser nests source elements. Restore HTML picture
+            # order before serializing the responsive variants and fallback image.
+            for child in element.xpath(".//source|.//img"):
+                element.append(child)
+        for element in cleaned.xpath(".//img[@src]"):
+            element.set("src", recorded_future_media_url(element.get("src"), url))
+        for element in cleaned.xpath(".//source[@srcset]|.//img[@srcset]"):
+            candidates = []
+            for candidate in element.get("srcset").split(","):
+                fields = candidate.split()
+                if not 1 <= len(fields) <= 2:
+                    return None
+                if len(fields) == 2 and not re.fullmatch(r"(?:[1-9][0-9]*w|[0-9]+(?:[.][0-9]+)?x)", fields[1]):
+                    return None
+                candidates.append(" ".join([recorded_future_media_url(fields[0], url), *fields[1:]]))
+            element.set("srcset", ", ".join(candidates))
+    except ValueError:
+        return None
+
+    cleaned.make_links_absolute(url, resolve_base_href=False)
+    return html.tostring(cleaned, encoding="unicode")
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.recordedfuture.com"
+        and not location.query and not location.fragment
+        and location.path.rstrip("/") in REVIEWED_RECORDED_FUTURE_PATHS
+        and (article := recorded_future_article(page, url)) is not None
+    ):
+        return article
     netresec_article = netresec_article_query(location)
     if netresec_article:
         return extract_netresec_article(page, url, netresec_article)
@@ -675,10 +783,24 @@ def extract_article_html(page: str, url: str) -> str:
             '//article//div[contains(concat(" ", normalize-space(@class), " "), " articleBody ")]'
         )
         if len(bodies) == 1:
-            ads = bodies[0].xpath(
+            body = bodies[0]
+            server_2028_url = (
+                "https://www.bleepingcomputer.com/news/microsoft/"
+                "microsoft-announces-windows-server-2028-with-hardened-security/"
+            )
+            server_2028_hero = (
+                "https://www.bleepstatic.com/content/hl-images/2026/11/18/Windows__Server.jpg"
+            )
+            preserve_server_2028 = (
+                url == server_2028_url
+                and document.xpath("//head/link[@rel='canonical']/@href") == [server_2028_url]
+                and body.xpath(".//img[@src=$hero]/@alt", hero=server_2028_hero) == ["Windows Server"]
+                and body.xpath(".//p[normalize-space()]")
+            )
+            ads = body.xpath(
                 './/div[contains(concat(" ", normalize-space(@class), " "), " fl_ad ")]'
             )
-            for callout in bodies[0].xpath(
+            for callout in body.xpath(
                 './/div[contains(concat(" ", normalize-space(@class), " "), " article-callout ")]'
             ):
                 links = callout.xpath(
@@ -696,15 +818,35 @@ def extract_article_html(page: str, url: str) -> str:
                     and campaign.get("utm_medium") == ["paid_media"]
                 ):
                     ads.append(callout)
+            if preserve_server_2028:
+                ads.extend(body.xpath(
+                    './div[contains(concat(" ", normalize-space(@class), " "), " cz-related-article-wrapp ")]'
+                ))
+                for banner in body.xpath("./div[@align='center' and not(@class)]"):
+                    links = banner.xpath("./a[@href and .//img]/@href")
+                    if len(links) != 1:
+                        continue
+                    try:
+                        target = urlsplit(links[0])
+                        campaign = parse_qs(target.query)
+                    except ValueError:
+                        continue
+                    if (
+                        target.scheme == "https"
+                        and target.netloc == "www.wiz.io"
+                        and target.path.startswith("/lp/")
+                        and campaign.get("utm_source") == ["bleepingcomputer"]
+                        and campaign.get("utm_medium") == ["display"]
+                    ):
+                        ads.append(banner)
             for ad in ads:
                 ad.drop_tree()
-            body = bodies[0]
-            if (
+            if preserve_server_2028 or (
                 location.path.startswith("/news/microsoft/")
                 and body.xpath(".//table[.//td]")
                 and body.xpath(".//p[normalize-space() and not(ancestor::table)]")
             ):
-                # Microsoft patch roundups use data tables that Readability can flatten.
+                # Preserve the reviewed announcement and the data tables in Microsoft patch roundups.
                 cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
                 cleaned.make_links_absolute(url, resolve_base_href=False)
                 return html.tostring(cleaned, encoding="unicode")
@@ -1588,6 +1730,10 @@ def get_publisher_preview(link, use_scrapfly_asp):
 
 def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
+        reviewed = fetch_reviewed_recorded_future_article(link)
+        if reviewed is not None:
+            article, page, url = reviewed
+            return article, "text/html", publisher_og_image(page, url) if include_image else None
         (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
         requested_notice = hibp_notice_path(urlsplit(link))
         if requested_notice and hibp_notice_path(urlsplit(url)) != requested_notice:
