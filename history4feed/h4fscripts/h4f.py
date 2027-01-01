@@ -279,6 +279,11 @@ def extract_article_html(page: str, url: str) -> str:
         and location.netloc == "blog.bushidotoken.net"
         and re.fullmatch(r"/[0-9]{4}/(?:0[1-9]|1[0-2])/[a-z0-9]+(?:-[a-z0-9]+)*\.html", location.path)
     )
+    truesec_article = (
+        location.scheme == "https"
+        and location.netloc == "www.truesec.com"
+        and re.fullmatch(r"/hub/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
+    )
     body_xpath = None
     canonical_optional = False
     excluded_body_xpath = ".//nav|.//footer|.//form"
@@ -295,6 +300,15 @@ def extract_article_html(page: str, url: str) -> str:
             ' and normalize-space()]]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " e-content ")]'
         )
+    elif truesec_article:
+        # Readability can select the hidden consent fallback instead of the article.
+        body_xpath = (
+            '//main/section[contains(concat(" ", normalize-space(@class), " "), " site-header--spacing ")'
+            ' and ./header/h1[normalize-space()]]'
+            '/div/*[contains(concat(" ", normalize-space(@class), " "), " wysiwyg ")'
+            ' and not(@data-hs-form-fallback or @hidden)]'
+        )
+        excluded_body_xpath += '|.//*[@data-hs-form-fallback or @hidden]'
     elif (
         location.scheme == "https"
         and location.netloc == "blog.nviso.eu"
@@ -482,6 +496,8 @@ def extract_article_html(page: str, url: str) -> str:
             raise history4feedException("HIBP capture has no unique matching canonical breach body")
         if orange_tsai_article:
             raise history4feedException("Orange Tsai capture has no unique matching article body")
+        if truesec_article:
+            raise history4feedException("Truesec capture has no unique matching canonical article body")
 
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
