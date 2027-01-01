@@ -703,6 +703,56 @@ def test_extract_article_html_preserves_abnormal_inline_insight_cards():
     assert complete == capture
 
 
+@pytest.fixture
+def truesec_article_capture():
+    url = "https://www.truesec.com/hub/blog/continuity-planning"
+    article = """
+        <section class="section site-header--spacing">
+          <header><h1>Continuity planning</h1></header>
+          <div><div class="wysiwyg">
+            <p>Start with the services people rely on every day.</p>
+            <figure><img src="/images/planning.png" alt="Planning worksheet">
+              <figcaption>A planning worksheet.</figcaption>
+            </figure>
+            <p>Read the <a href="/hub/blog/review-schedule">review schedule</a>.</p>
+          </div></div>
+        </section>
+    """
+    consent = """
+        <section class="section bg--dark">
+          <div class="form"><div class="wysiwyg card2" data-hs-form-fallback hidden>
+            <p>Accept marketing cookies to load the subscription form.</p>
+          </div></div>
+        </section>
+    """
+    return url, f'<html><head><link rel="canonical" href="{url}"></head><body><main>', article, consent
+
+
+def test_extract_article_html_keeps_truesec_article_and_excludes_consent(truesec_article_capture):
+    url, head, article, consent = truesec_article_capture
+    result = h4f.extract_article_html(head + article + consent + "</main></body></html>", url)
+
+    assert "Start with the services people rely on every day." in result
+    assert "A planning worksheet." in result
+    assert 'src="https://www.truesec.com/images/planning.png"' in result
+    assert 'href="https://www.truesec.com/hub/blog/review-schedule"' in result
+    assert "Accept marketing cookies" not in result
+
+
+@pytest.mark.parametrize("invalid", ("missing", "ambiguous", "canonical"))
+def test_extract_article_html_rejects_unverified_truesec_body(truesec_article_capture, invalid):
+    url, head, article, consent = truesec_article_capture
+    if invalid == "missing":
+        article = ""
+    elif invalid == "ambiguous":
+        article += article
+    else:
+        head = head.replace("continuity-planning", "other-article")
+
+    with pytest.raises(history4feedException, match="no unique matching canonical article body"):
+        h4f.extract_article_html(head + article + consent + "</main></body></html>", url)
+
+
 def test_extract_article_html_recovers_human_publisher_body_from_short_summary():
     paragraph = "The publisher research report describes observations and defensive findings. " * 20
     page = f"""
