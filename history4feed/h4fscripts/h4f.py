@@ -349,6 +349,16 @@ def extract_article_html(page: str, url: str) -> str:
         and location.netloc == "www.truesec.com"
         and re.fullmatch(r"/hub/blog/[a-z0-9]+(?:-[a-z0-9]+)*/?", location.path)
     )
+    ibm_editorial_interview = (
+        location.scheme == "https"
+        and location.netloc == "www.ibm.com"
+        and location.path.rstrip("/") in {
+            "/think/x-force/cyber-frontlines-norman-dorsch",
+            "/think/x-force/cyber-frontlines-greg-tkaczyk",
+            "/think/x-force/cyber-frontlines-brenden-glynn",
+            "/think/x-force/cyber-frontlines-sandra-bernardo",
+        }
+    )
     body_xpath = None
     canonical_optional = False
     excluded_body_xpath = ".//nav|.//footer|.//form"
@@ -368,6 +378,17 @@ def extract_article_html(page: str, url: str) -> str:
             '/div[contains(concat(" ", normalize-space(@class), " "), " post-content ")]'
             '/div[contains(concat(" ", normalize-space(@class), " "), " content-inner ")]'
         )
+    elif ibm_editorial_interview:
+        # Readability retains many answers but drops the separate interview questions.
+        body_xpath = (
+            '//div[contains(concat(" ", normalize-space(@class), " "), " body-article-8 ")]'
+            '/div[contains(concat(" ", normalize-space(@class), " "), " cmp-container ")]'
+        )
+        editorial_component = " or ".join(
+            'contains(concat(" ", normalize-space(@class), " "), " ' + component + ' ")'
+            for component in ("rich-text", "standalone-title", "link", "image-dm")
+        )
+        excluded_body_xpath += f"|./*[not({editorial_component})]"
     elif orange_tsai_article:
         body_xpath = (
             '//article[contains(concat(" ", normalize-space(@class), " "), " h-entry ")'
@@ -564,6 +585,8 @@ def extract_article_html(page: str, url: str) -> str:
             for element in body.xpath(excluded_body_xpath):
                 element.drop_tree()
             cleaned = Cleaner(style=True, safe_attrs_only=True).clean_html(body)
+            if ibm_editorial_interview and not cleaned.xpath(".//h2[normalize-space()]|.//h3[normalize-space()]"):
+                raise history4feedException("IBM interview capture has no questions")
             if hibp_notice:
                 narratives = cleaned.xpath(
                     './/h2[normalize-space()="What Happened"]'
@@ -586,6 +609,9 @@ def extract_article_html(page: str, url: str) -> str:
             raise history4feedException("Truesec capture has no unique matching canonical article body")
         if openjs_announcement:
             raise history4feedException("OpenSSF announcement has no unique matching canonical article body")
+
+        if ibm_editorial_interview:
+            raise history4feedException("IBM interview capture has no unique matching canonical article body")
 
     acsc_notice = re.fullmatch(r"/(alert|advisory)/[a-z0-9-]+/?", location.path, re.IGNORECASE)
     if location.scheme == "https" and location.netloc == "www.cyber.gov.au" and acsc_notice:
