@@ -784,6 +784,64 @@ def test_nist_capture_prefers_the_matching_drupal_article(canonical_matches):
     assert "Explore other posts" not in capture
 
 
+@pytest.mark.parametrize("path", ["cloud-native-security-con-2023", "bsides-zurich-recap-2022"])
+@pytest.mark.parametrize("canonical_type", ["canonical", "share"])
+def test_datadog_event_capture_preserves_canonical_article(path, canonical_type):
+    url = f"https://securitylabs.datadoghq.com/articles/{path}/"
+    canonical = f'<link rel="canonical" href="{url}">' if canonical_type == "canonical" else ""
+    share = f'<a title="reddit" href="https://www.reddit.com/submit?url={url}">Share</a>'
+    page = f"""
+        <html><head>{canonical}</head><body><main>
+        <article><aside><p>Table of contents</p></aside><div>
+            <div class="article-content relative">
+                <h2 id="notes"><a href="#notes">Session notes</a></h2>
+                <p>Review the <a href="/community/">schedule</a>.</p>
+                <figure><img src="/photo.jpg" alt="Attendees"><figcaption>Saturday session</figcaption></figure>
+                <blockquote><p>Recorded remarks. <a href="https://example.com/remarks">Original</a></p></blockquote>
+                <script src="https://example.com/widget.js"></script>
+            </div><p>Did you find this article helpful?</p>
+        </div></article>{share}</main></body></html>
+    """
+    capture = h4f.extract_article_html(page, url)
+    assert "Session notes" in capture
+    assert f'href="{url}#notes"' in capture
+    assert 'href="https://securitylabs.datadoghq.com/community/"' in capture
+    assert 'src="https://securitylabs.datadoghq.com/photo.jpg"' in capture
+    assert "Saturday session" in capture
+    assert "Recorded remarks" in capture
+    assert 'href="https://example.com/remarks"' in capture
+    assert "Table of contents" not in capture
+    assert "Did you find this article helpful?" not in capture
+    assert "widget.js" not in capture
+
+
+def test_datadog_event_capture_rejects_unproven_identity_and_repeated_bodies():
+    url = "https://securitylabs.datadoghq.com/articles/bsides-zurich-recap-2022/"
+    body = '<div class="article-content"><p>Event recap</p></div>'
+    share = f'<a title="reddit" href="https://www.reddit.com/submit?url={url}">Share</a>'
+    source = '<html><head>{head}</head><body><main><article><div>{body}</div></article>{share}</main></body></html>'
+    for head, article, sharing in [
+        ('<link rel="canonical" href="https://example.com/alternate/">', body, share),
+        ("", body, ""),
+        ("", body, share.replace("reddit.com", "example.com")),
+        ("", body + body, share),
+    ]:
+        with pytest.raises(history4feedException):
+            h4f.extract_article_html(source.format(head=head, body=article, share=sharing), url)
+    with patch.object(h4f, "ReadabilityDocument") as reader:
+        reader.return_value.summary.return_value = "<p>Usual extraction</p>"
+        assert h4f.extract_article_html(source.format(head="", body=body, share=""), f"{url}other") == "<p>Usual extraction</p>"
+        assert h4f.extract_article_html(source.format(head="", body=body, share=""), url.replace("securitylabs.datadoghq.com", "example.com")) == "<p>Usual extraction</p>"
+
+
+def test_datadog_event_capture_rejects_redirect_to_different_article():
+    original = "https://securitylabs.datadoghq.com/articles/bsides-zurich-recap-2022/"
+    other = "https://securitylabs.datadoghq.com/articles/cloud-native-security-con-2023/"
+    with patch.object(h4f, "_fetch_article_page", return_value=((b"html", "text/html", other), False)):
+        with pytest.raises(history4feedException, match="resolved to a different article"):
+            get_full_text(original, False)
+
+
 def test_extract_article_html_keeps_truesec_article_and_excludes_consent(truesec_article_capture):
     url, head, article, consent = truesec_article_capture
     result = h4f.extract_article_html(head + article + consent + "</main></body></html>", url)

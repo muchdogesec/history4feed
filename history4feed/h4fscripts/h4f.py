@@ -263,8 +263,59 @@ def extract_netresec_article(page: str, url: str, article_query: str) -> str:
     return html.tostring(cleaned, encoding="unicode")
 
 
+def datadog_event_path(location):
+    path = location.path.removesuffix("/")
+    if (
+        location.scheme == "https"
+        and location.netloc == "securitylabs.datadoghq.com"
+        and not location.query
+        and not location.fragment
+        and path in {
+            "/articles/bsides-zurich-recap-2022",
+            "/articles/cloud-native-security-con-2023",
+        }
+    ):
+        return path
+    return None
+
+
+def extract_datadog_event(page, url, path):
+    document = html.document_fromstring(page, base_url=url)
+    canonicals = document.xpath('//head/link[@rel="canonical"]/@href')
+    if len(canonicals) > 1:
+        raise history4feedException("Datadog event capture has multiple canonical permalinks")
+    if canonicals:
+        identity_links = canonicals
+    else:
+        # The publisher omits rel=canonical on these archived articles. Its
+        # rendered Reddit share controls carry the exact article permalink.
+        share_links = document.xpath('//a[@title="reddit"]/@href')
+        identity_links = []
+        for link in share_links:
+            share = urlsplit(link)
+            if (share.scheme, share.netloc, share.path) == ("https", "www.reddit.com", "/submit"):
+                identity_links.extend(parse_qs(share.query).get("url", []))
+    if not identity_links or any(
+        not identity or datadog_event_path(urlsplit(urljoin(url, identity))) != path
+        for identity in identity_links
+    ):
+        raise history4feedException("Datadog event capture has no matching publisher permalink")
+
+    bodies = document.xpath(
+        '//main//article/div/div[contains(concat(" ", normalize-space(@class), " "), " article-content ")]'
+    )
+    if len(bodies) != 1 or not bodies[0].xpath(".//p[normalize-space()]"):
+        raise history4feedException("Datadog event capture has no unique article body")
+    body = Cleaner(style=True, safe_attrs_only=True).clean_html(bodies[0])
+    body.make_links_absolute(url, resolve_base_href=False)
+    return html.tostring(body, encoding="unicode")
+
+
 def extract_article_html(page: str, url: str) -> str:
     location = urlsplit(url)
+    datadog_event = datadog_event_path(location)
+    if datadog_event:
+        return extract_datadog_event(page, url, datadog_event)
     netresec_article = netresec_article_query(location)
     if netresec_article:
         return extract_netresec_article(page, url, netresec_article)
@@ -1589,6 +1640,9 @@ def get_publisher_preview(link, use_scrapfly_asp):
 def _get_full_text(link, use_scrapfly_asp, *, include_image):
     try:
         (page, content_type, url), canonical = _fetch_article_page(link, use_scrapfly_asp)
+        requested_datadog_event = datadog_event_path(urlsplit(link))
+        if requested_datadog_event and datadog_event_path(urlsplit(url)) != requested_datadog_event:
+            raise history4feedException("Datadog event capture resolved to a different article")
         requested_notice = hibp_notice_path(urlsplit(link))
         if requested_notice and hibp_notice_path(urlsplit(url)) != requested_notice:
             raise history4feedException("HIBP capture resolved to a different notice")
