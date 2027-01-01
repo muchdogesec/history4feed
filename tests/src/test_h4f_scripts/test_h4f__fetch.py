@@ -728,6 +728,32 @@ def truesec_article_capture():
     return url, f'<html><head><link rel="canonical" href="{url}"></head><body><main>', article, consent
 
 
+@pytest.mark.parametrize(
+    ("host", "style", "remove_confirmation"),
+    [
+        ("www.trinitycyber.com", "display: none;", True),
+        ("www.trinitycyber.com", "display: block;", False),
+        ("example.com", "display: none;", False),
+    ],
+)
+def test_extract_article_html_removes_only_hidden_trinity_signup(host, style, remove_confirmation):
+    confirmation = '<div id="punch-lazy-form-post-subscribe-form-msg"><p>Signup confirmed.</p></div>'
+    article = (
+        '<div id="hs_cos_wrapper_post_body"><h2>Publisher article</h2>'
+        '<p>Keep this <a href="https://example.com/article">publisher link</a>.</p>'
+        '<h3>Newsletter signup</h3>'
+        f'{confirmation}</div>'
+    )
+    original = article.replace(
+        'id="punch-lazy-form-post-subscribe-form-msg"',
+        f'id="punch-lazy-form-post-subscribe-form-msg" style="{style}"',
+    )
+    with patch.object(h4f, "ReadabilityDocument") as reader:
+        reader.return_value.summary.return_value = article
+        result = h4f.extract_article_html(original, f"https://{host}/blog/example-story")
+    assert result == (article.replace(confirmation, "") if remove_confirmation else article)
+
+
 def test_extract_article_html_keeps_truesec_article_and_excludes_consent(truesec_article_capture):
     url, head, article, consent = truesec_article_capture
     result = h4f.extract_article_html(head + article + consent + "</main></body></html>", url)

@@ -734,6 +734,32 @@ def extract_article_html(page: str, url: str) -> str:
             page = html.tostring(document, encoding="unicode")
 
     summary = ReadabilityDocument(page, url=url).summary()
+    trinity_signup_id = "punch-lazy-form-post-subscribe-form-msg"
+    if (
+        location.scheme == "https"
+        and location.netloc == "www.trinitycyber.com"
+        and re.fullmatch(r"/blog/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+        and trinity_signup_id in summary
+    ):
+        # Readability drops the inline style but keeps the hidden confirmation.
+        document = html.document_fromstring(page, base_url=url)
+        source_confirmations = document.xpath(
+            '//*[@id="hs_cos_wrapper_post_body"]//div[@id=$signup_id]',
+            signup_id=trinity_signup_id,
+        )
+        if len(source_confirmations) == 1:
+            source = source_confirmations[0]
+            style = re.sub(r"\s+", "", source.get("style", "")).lower().rstrip(";")
+            captured_body = html.fragment_fromstring(summary)
+            captured = captured_body.xpath(".//div[@id=$signup_id]", signup_id=trinity_signup_id)
+            if (
+                style == "display:none"
+                and len(captured) == 1
+                and captured[0].text_content().split() == source.text_content().split()
+            ):
+                markup = html.tostring(captured[0], encoding="unicode", with_tail=False)
+                if summary.count(markup) == 1:
+                    summary = summary.replace(markup, "", 1)
     summary_node = html.fragment_fromstring(summary, create_parent=True)
     summary_text = summary_node.text_content()
     summary_words = len(summary_text.split())
