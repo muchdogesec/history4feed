@@ -754,6 +754,36 @@ def test_extract_article_html_removes_only_hidden_trinity_signup(host, style, re
     assert result == (article.replace(confirmation, "") if remove_confirmation else article)
 
 
+@pytest.mark.parametrize("canonical_matches", [True, False])
+def test_nist_capture_prefers_the_matching_drupal_article(canonical_matches):
+    url = "https://www.nist.gov/blogs/cybersecurity-insights/workforce-resources"
+    canonical = url if canonical_matches else url.replace("workforce-resources", "different-article")
+    source = f"""
+        <html><head><link rel="canonical" href="{canonical}"></head>
+        <body><main class="nist-page__region--content">
+          <div class="nist-block">
+            <div class="text-with-summary">
+              <h2>Workforce resources</h2><p>Explore <a href="/nice">the programme</a>.</p>
+              <figure><img src="/images/workforce.jpg"><figcaption>Training session</figcaption></figure>
+            </div>
+          </div>
+          <div class="nist-block"><p>Explore other posts</p></div>
+        </main></body></html>
+    """
+    fallback = "<div><p>Usual extraction</p></div>"
+    with patch.object(h4f, "ReadabilityDocument") as reader:
+        reader.return_value.summary.return_value = fallback
+        capture = h4f.extract_article_html(source, url)
+    if not canonical_matches:
+        assert capture == fallback
+        return
+    assert "Workforce resources" in capture
+    assert 'href="https://www.nist.gov/nice"' in capture
+    assert 'src="https://www.nist.gov/images/workforce.jpg"' in capture
+    assert "Training session" in capture
+    assert "Explore other posts" not in capture
+
+
 def test_extract_article_html_keeps_truesec_article_and_excludes_consent(truesec_article_capture):
     url, head, article, consent = truesec_article_capture
     result = h4f.extract_article_html(head + article + consent + "</main></body></html>", url)

@@ -311,6 +311,17 @@ def extract_article_html(page: str, url: str) -> str:
         excluded_body_xpath += '|.//*[@data-hs-form-fallback or @hidden]'
     elif (
         location.scheme == "https"
+        and location.netloc == "www.nist.gov"
+        and re.fullmatch(r"/blogs/cybersecurity-insights/[a-z0-9]+(?:-[a-z0-9]+)+/?", location.path)
+    ):
+        # Readability can drop headings, links and figures from the Drupal article field.
+        body_xpath = (
+            '//*[contains(concat(" ", normalize-space(@class), " "), " nist-page__region--content ")]'
+            '/*[1][contains(concat(" ", normalize-space(@class), " "), " nist-block ")]'
+            '/*[contains(concat(" ", normalize-space(@class), " "), " text-with-summary ")]'
+        )
+    elif (
+        location.scheme == "https"
         and location.netloc == "blog.nviso.eu"
         and re.fullmatch(r"/[0-9]{4}/[0-9]{2}/[0-9]{2}/[a-z0-9-]+/?", location.path)
     ):
